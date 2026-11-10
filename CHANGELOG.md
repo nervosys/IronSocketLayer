@@ -3,6 +3,28 @@
 All notable changes to IronSocketLayer. The project is pre-1.0: minor
 versions may change the API.
 
+## 0.8.0 (2026-11-10)
+
+Requires IronCrypto 0.4.0, below 0.5, and IronPKI 0.5.0, below 0.6, which
+is built on it. Nothing in IronSocketLayer's own API changed, but some of
+it names IronCrypto and IronPKI types (`policy::enable_fips` returns
+`ic_fips::SelfTestReport`, `SigningKey::rsa` takes an `ic_rsa` key, and
+`x509` re-exports IronPKI), so those are now the new versions' types and a
+caller must move with them. Hence 0.8.0 and not 0.7.3.
+
+### Changed
+- IronCrypto 0.3.2 to 0.4.0, and IronPKI 0.4.1 to 0.5.0. IronCrypto's
+  `PrivateKeyInfo` is non-exhaustive and has an Ed448 variant. An Ed448
+  key, or any kind added later, is refused with `error:invalid-config`
+  ("unsupported private key algorithm"), as an unknown one was. An Ed448
+  key whose seed is not 57 bytes is now "malformed PKCS#8 private key",
+  still `error:invalid-config`: IronCrypto reads it where 0.3 did not.
+
+### Verification
+- `pkcs8_keys_without_a_signer_here_are_refused` (REQ-SIG-004) adds a
+  well-formed Ed448 key, which IronCrypto 0.4 parses as its own variant and
+  0.3 did not.
+
 ## 0.7.2 (2026-10-29)
 
 IronSocketLayer builds, and is checked, with IronCrypto's

@@ -718,7 +718,8 @@ impl SigningKey {
             ic_pkix::PrivateKeyInfo::Unsupported { oid } if MlDsa::from_oid(oid).is_some() => {
                 Self::from_pkcs8_mldsa(der_bytes)
             }
-            ic_pkix::PrivateKeyInfo::Unsupported { .. } => Err(Error::new(
+            // Ed448, and whatever IronCrypto adds later: refused, not a build break.
+            _ => Err(Error::new(
                 ErrorKind::InvalidConfig,
                 "unsupported private key algorithm",
             )),
@@ -1484,13 +1485,21 @@ mod tests {
             assert_eq!(e.kind(), ErrorKind::InvalidConfig, "{e}");
             assert!(e.to_string().contains(why), "wanted {why:?}, got {e}");
         };
-        // id-Ed448, 1.3.101.113 (RFC 8410).
+        // id-Ed448, 1.3.101.113 (RFC 8410). From IronCrypto 0.4 ic_pkix
+        // reads Ed448 keys itself, so a 2-byte seed is malformed, where 0.3
+        // called the algorithm unsupported without reading the key.
         let mut alg = Vec::new();
         push_tlv(&mut alg, der::OID, &[0x2b, 0x65, 0x71]);
         refused(
             &pkcs8(&alg, &[0x04, 0x02, 0, 0]),
-            "unsupported private key algorithm",
+            "malformed PKCS#8 private key",
         );
+        // A well-formed Ed448 key, a 57-byte seed in an OCTET STRING (RFC
+        // 8410 section 7), which IronCrypto 0.4 parses as its own variant:
+        // refused because nothing here signs with it.
+        let mut seed = alloc::vec![0x04u8, 57];
+        seed.extend_from_slice(&[0x5au8; 57]);
+        refused(&pkcs8(&alg, &seed), "unsupported private key algorithm");
         // secp256k1, 1.3.132.0.10 (SEC 2).
         let (_, key) = p521_parts(&[1u8; 32]);
         let mut alg = Vec::new();

@@ -721,3 +721,25 @@ Fuzzing, 61 s each under AddressSanitizer, no findings: `tls_server`
 rates, on a busier machine.
 
 None of this is a FIPS 140-3 validation.
+
+### Release 0.8.0
+
+IronCrypto 0.3.2 to 0.4.0 and IronPKI 0.4.1 to 0.5.0. Run on the release
+tree, against the IronCrypto checkout at 89fde84 (the published v0.4.0
+plus its export record) and IronPKI at aa8c320 (its 0.5.0 release commit),
+through the workspace's path dependencies. Not run in a clean worktree.
+
+Default build, on Windows: 482 tests passed, 29 ignored by design; fmt,
+clippy, the Cortex-M4 `no_std` build and the Rust 1.88 build passed;
+`openssl_interop` (14), `openssl_fixed` (5), `openssl_cnsa2` (1) and
+`openssl_cnsa1` (1) passed against OpenSSL 3.5.9. Live interop: 6 of 6.
+`isl-ontology` packages. The changed Ed448 case in
+`pkcs8_keys_without_a_signer_here_are_refused` was seen to fail with the
+wildcard arm's error kind changed. IronEvidence's `docs/controls.json`
+reads 0.8.0.
+
+Approved-only build, `scripts/approved-only.sh` with `ISL_OPENSSL=1`, on
+Windows: 35 tests passed, as in 0.7.2.
+
+Not run for this release: the Linux test run, the QEMU Cortex-M4 run
+(`qemu-system-arm` was not on the path), the bench harness and fuzzing.
