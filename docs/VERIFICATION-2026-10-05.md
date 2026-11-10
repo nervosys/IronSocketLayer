@@ -720,7 +720,6 @@ Fuzzing, 61 s each under AddressSanitizer, no findings: `tls_server`
 58,312, `pki` 915,743, `pki_differential` 260,716. About half the 0.7.1
 rates, on a busier machine.
 
-None of this is a FIPS 140-3 validation.
 
 ### Release 0.8.0
 
@@ -743,3 +742,5 @@ Windows: 35 tests passed, as in 0.7.2.
 
 Not run for this release: the Linux test run, the QEMU Cortex-M4 run
 (`qemu-system-arm` was not on the path), the bench harness and fuzzing.
+
+None of this is a FIPS 140-3 validation.
