@@ -3,6 +3,12 @@
 All notable changes to IronSocketLayer. The project is pre-1.0: minor
 versions may change the API.
 
+## Unreleased
+
+- Added `profile:post-quantum-hybrid` for TLS 1.3 and QUIC deployments that
+  require hybrid key exchange. It prefers SecP384r1MLKEM1024, offers the two
+  other RFC 10024 hybrids for interoperability, and refuses 0-RTT.
+
 ## 0.8.0 (2026-11-10)
 
 Requires IronCrypto 0.4.0, below 0.5, and IronPKI 0.5.0, below 0.6, which

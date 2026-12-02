@@ -67,7 +67,7 @@ pins the peer's public key instead, which is stricter and easier to provision.
 | Revocation | **CRLs** (RFC 5280 §5), checked along the whole path on both sides from a caller-filled `CrlStore`, with `require_crl` to demand coverage, and `x509::crl::build` so a private CA can revoke an agent. OCSP stapling (RFC 6066, RFC 6960): client policy `Off`, `IfStapled` (default) or `RequireStaple`; staples must be signed by the issuer or its certified delegate and be current; a revoked certificate is always fatal. Servers staple a supplied response, and `x509::ocsp::build_response` mints one for a private CA. |
 | Constrained links | `record_size_limit` (RFC 8449) in both directions |
 | Privacy | **Encrypted Client Hello** (RFC 9849, HPKE per RFC 9180), client and server, over TCP and QUIC, including HelloRetryRequest and `retry_configs`. Configured ECH is used or the connection fails; the real name is never sent in the clear as a fallback. `isl probe --ech` fetches the host's configuration over DNS-over-HTTPS. Without a configuration, clients (both engines) send ECH GREASE by default, so the connections that do use ECH do not stand out. |
-| Profiles | `default`, `post-quantum`, `fips-140-3`, `cnsa-1`, `cnsa-2` (ML-KEM-1024, ML-DSA-87, AES-256), `dal-a` |
+| Profiles | `default`, `post-quantum`, `post-quantum-hybrid`, `fips-140-3`, `cnsa-1`, `cnsa-2` (ML-KEM-1024, ML-DSA-87, AES-256), `dal-a` |
 | Targets | `std`; `no_std + alloc` (builds for `thumbv7em-none-eabihf`); a separate fixed-capacity TLS 1.3 engine, `fixed::Connection`, over caller-owned storage with no allocation after initialization (host-tested; see [READINESS.md](docs/READINESS.md)) |
 
 Named in the ontology but not implemented: X448, Ed448 and the
@@ -219,6 +219,7 @@ $ isl recommend intent:harvest-now-decrypt-later --json
 $ isl ontology show group:x25519mlkem768
 $ isl explain error:unknown-ca
 $ isl probe example.com:443 --profile post-quantum --json
+$ isl probe example.com:443 --profile post-quantum-hybrid --json
 $ isl probe cloudflare-ech.com --ech
 $ isl serve --cert chain.pem --key key.pem --port 8443
 $ isl inspect cert.pem                      # names, validity, SPKI pin; no network

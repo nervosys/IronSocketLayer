@@ -101,6 +101,12 @@ pub const POST_QUANTUM_GROUPS: &[&str] = &[
     "group:secp256r1mlkem768",
     "group:mlkem768",
 ];
+/// `profile:post-quantum-hybrid` groups, with the category-5 hybrid first.
+pub const POST_QUANTUM_HYBRID_GROUPS: &[&str] = &[
+    "group:secp384r1mlkem1024",
+    "group:x25519mlkem768",
+    "group:secp256r1mlkem768",
+];
 /// `profile:post-quantum` signature schemes, ML-DSA first.
 pub const POST_QUANTUM_SIGSCHEMES: &[&str] = &[
     "sigscheme:mldsa65",
@@ -221,6 +227,22 @@ pub static PROFILES: &[Profile] = &[
         min_rsa_bits: 2048,
         rationale: "Traffic recorded today can be decrypted once a quantum computer exists; only an ML-KEM component prevents that. AES-256 keeps 128-bit strength against Grover.",
         notes: "Authentication is still classical unless the peer uses ML-DSA certificates; an attacker needs a quantum computer during the handshake to exploit that, not afterwards.",
+    },
+    Profile {
+        id: "profile:post-quantum-hybrid",
+        name: "Post-quantum hybrid",
+        summary: "Requires RFC 10024 hybrid key exchange on every TLS 1.3 or QUIC connection.",
+        status: NEEDS_UNAPPROVED,
+        status_reason: NEEDS_UNAPPROVED_REASON,
+        suites: POST_QUANTUM_SUITES,
+        groups: POST_QUANTUM_HYBRID_GROUPS,
+        sigschemes: POST_QUANTUM_SIGSCHEMES,
+        mutual_auth_required: false,
+        fips_gate: false,
+        post_quantum_required: true,
+        min_rsa_bits: 2048,
+        rationale: "Each group combines an ECDHE exchange and ML-KEM. SecP384r1MLKEM1024 is preferred, with the category-3 hybrids available for interoperability.",
+        notes: "0-RTT is refused so application data uses keys derived from a fresh hybrid exchange. Authentication depends on the configured and negotiated signature schemes.",
     },
     Profile {
         id: "profile:fips-140-3",

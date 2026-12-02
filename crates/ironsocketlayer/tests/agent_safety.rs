@@ -12,6 +12,7 @@ use ironsocketlayer::config::{ClientAuth, EarlyDataPolicy, PeerVerification, Pro
 use ironsocketlayer::crypto::sign::KeyKind;
 use ironsocketlayer::enums::{AlertDescription, NamedGroup};
 use ironsocketlayer::fixed;
+use ironsocketlayer::quic::{QuicConnection, Version};
 use ironsocketlayer::report::{HandshakeState, Property};
 use ironsocketlayer::{Connection, ErrorKind};
 
@@ -59,6 +60,88 @@ fn a_client_requirement_fails_the_handshake_before_any_data() {
     // Control: the default hybrid group meets the requirement.
     let (c, _) = connect(cc, Arc::new(pki.server_config(Profile::Default)), NAME).unwrap();
     assert!(c.report().has(Property::PostQuantumKeyExchange));
+}
+
+/// REQ-CFG-011: a strict peer only establishes connections through a hybrid,
+/// in either TLS role.
+#[test]
+fn strict_hybrid_tls_connects_at_category_five_and_refuses_other_groups() {
+    let pki = Pki::new(KeyKind::EcdsaP256, NAME);
+    let strict_client = Arc::new(pki.client_config(Profile::PostQuantumHybrid));
+    let strict_server = Arc::new(pki.server_config(Profile::PostQuantumHybrid));
+    let (client, server) = connect(strict_client.clone(), strict_server.clone(), NAME).unwrap();
+    for report in [client.report(), server.report()] {
+        assert_eq!(report.group, Some(NamedGroup::SecP384r1MlKem1024));
+        assert!(report.has(Property::PostQuantumKeyExchange));
+    }
+
+    for group in [NamedGroup::Secp384r1, NamedGroup::MlKem1024] {
+        let mut other_client = pki.client_config(Profile::Default);
+        let mut other_server = pki.server_config(Profile::Default);
+        other_client.common.groups = vec![group];
+        other_client.initial_key_shares = 1;
+        other_server.common.groups = vec![group];
+        let other_client = Arc::new(other_client);
+        let other_server = Arc::new(other_server);
+        assert!(connect(other_client.clone(), other_server.clone(), NAME).is_ok());
+        assert!(connect(strict_client.clone(), other_server, NAME).is_err());
+        assert!(connect(other_client, strict_server.clone(), NAME).is_err());
+    }
+}
+
+/// REQ-CFG-011: all engine constructors refuse nonhybrid entries in a strict
+/// allowlist, even when it also contains a valid hybrid.
+#[test]
+fn strict_hybrid_configuration_refuses_downgrade_and_early_data() {
+    let pki = Pki::new(KeyKind::EcdsaP256, NAME);
+    let invalid = |err: Option<ironsocketlayer::Error>| {
+        assert_eq!(
+            err.expect("configuration accepted").kind(),
+            ErrorKind::InvalidConfig
+        );
+    };
+
+    for group in [NamedGroup::Secp384r1, NamedGroup::MlKem1024] {
+        let mut client = pki
+            .client_config(Profile::PostQuantumHybrid)
+            .with_alpn(&[b"h3"]);
+        let mut server = pki
+            .server_config(Profile::PostQuantumHybrid)
+            .with_alpn(&[b"h3"]);
+        client.common.groups.push(group);
+        server.common.groups.push(group);
+        let client = Arc::new(client);
+        let server = Arc::new(server);
+
+        invalid(Connection::client(client.clone(), NAME).err());
+        invalid(Connection::server(server.clone()).err());
+        invalid(QuicConnection::client(client.clone(), NAME, b"client", Version::V1).err());
+        invalid(QuicConnection::server(server.clone(), b"server", Version::V1).err());
+
+        let (mut cb, mut sb) = (Buffers::new(), Buffers::new());
+        let mut rng = ic_drbg::Rng::from_os().unwrap();
+        invalid(
+            fixed::Connection::client(
+                &client,
+                NAME,
+                &mut rng,
+                cb.storage(),
+                fixed::Limits::default(),
+            )
+            .err(),
+        );
+        invalid(
+            fixed::Connection::server(&server, &mut rng, sb.storage(), fixed::Limits::default())
+                .err(),
+        );
+    }
+
+    let mut client = pki.client_config(Profile::PostQuantumHybrid);
+    let mut server = pki.server_config(Profile::PostQuantumHybrid);
+    client.early_data = true;
+    server.early_data = Some(EarlyDataPolicy::new(1024));
+    invalid(client.validate().err());
+    invalid(server.validate().err());
 }
 
 /// REQ-CONN-013: a server's requirement fails the handshake before it

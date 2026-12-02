@@ -106,6 +106,18 @@ fn quic_v1_and_v2_handshakes_complete_and_keys_pair_up() {
     }
 }
 
+/// REQ-CFG-011: the native QUIC profile negotiates the same preferred hybrid as TLS.
+#[test]
+fn quic_strict_hybrid_negotiates_category_five() {
+    let pki = Pki::new(KeyKind::EcdsaP256, "server.test");
+    let (client, server) = handshake(Version::V1, &pki, Profile::PostQuantumHybrid);
+    for conn in [client.conn, server.conn] {
+        assert_eq!(conn.state(), HandshakeState::Connected);
+        assert_eq!(conn.report().group, Some(NamedGroup::SecP384r1MlKem1024));
+        assert!(conn.report().has(Property::PostQuantumKeyExchange));
+    }
+}
+
 #[test]
 fn one_rtt_key_update_stays_in_step() {
     let pki = Pki::new(KeyKind::Ed25519, "server.test");

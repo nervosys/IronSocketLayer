@@ -42,14 +42,18 @@ fn invalid(r: Result<impl core::fmt::Debug, ironsocketlayer::Error>, what: &str)
     assert_eq!(e.kind(), ErrorKind::InvalidConfig, "{what}: {e}");
 }
 
-/// REQ-APPR-001: the default and post-quantum profiles name X25519,
+/// REQ-APPR-001: the default and both post-quantum profiles name X25519,
 /// Ed25519 and ChaCha20-Poly1305; they are refused whole, offer nothing,
 /// and the selector does not recommend another in their place.
 #[test]
 fn profiles_that_need_an_excluded_algorithm_are_refused_not_narrowed() {
     up();
     let pki = Pki::new(KeyKind::EcdsaP256, "server.test");
-    for p in [Profile::Default, Profile::PostQuantum] {
+    for p in [
+        Profile::Default,
+        Profile::PostQuantum,
+        Profile::PostQuantumHybrid,
+    ] {
         assert!(!p.available(), "{p:?}");
         assert!(p.suites().is_empty() && p.groups().is_empty() && p.schemes().is_empty());
         invalid(ClientConfig::new(p, pki.roots()), p.id());

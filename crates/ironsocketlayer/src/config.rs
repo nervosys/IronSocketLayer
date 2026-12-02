@@ -140,6 +140,8 @@ pub enum Profile {
     Default,
     /// Post-quantum key exchange only; classical-only groups refused.
     PostQuantum,
+    /// Hybrid post-quantum key exchange only, with 0-RTT disabled.
+    PostQuantumHybrid,
     /// Only algorithms IronCrypto's FIPS module approves, with the module
     /// gate enforced. IronCrypto is **not** CMVP-validated.
     Fips140_3,
@@ -158,6 +160,7 @@ impl Profile {
     pub const ALL: &'static [Profile] = &[
         Self::Default,
         Self::PostQuantum,
+        Self::PostQuantumHybrid,
         Self::Fips140_3,
         Self::Cnsa1,
         Self::Cnsa2,
@@ -169,6 +172,7 @@ impl Profile {
         match self {
             Self::Default => "profile:default",
             Self::PostQuantum => "profile:post-quantum",
+            Self::PostQuantumHybrid => "profile:post-quantum-hybrid",
             Self::Fips140_3 => "profile:fips-140-3",
             Self::Cnsa1 => "profile:cnsa-1",
             Self::Cnsa2 => "profile:cnsa-2",
@@ -194,7 +198,7 @@ impl Profile {
                 C::TlsAes256GcmSha384,
                 C::TlsChaCha20Poly1305Sha256,
             ],
-            Self::PostQuantum => &[
+            Self::PostQuantum | Self::PostQuantumHybrid => &[
                 C::TlsAes256GcmSha384,
                 C::TlsChaCha20Poly1305Sha256,
                 C::TlsAes128GcmSha256,
@@ -214,6 +218,11 @@ impl Profile {
         match self {
             Self::Default => &[G::X25519MlKem768, G::X25519, G::Secp256r1, G::Secp384r1],
             Self::PostQuantum => &[G::X25519MlKem768, G::SecP256r1MlKem768, G::MlKem768],
+            Self::PostQuantumHybrid => &[
+                G::SecP384r1MlKem1024,
+                G::X25519MlKem768,
+                G::SecP256r1MlKem768,
+            ],
             Self::Fips140_3 => &[
                 G::SecP256r1MlKem768,
                 G::Secp256r1,
@@ -247,7 +256,7 @@ impl Profile {
                 S::RsaPkcs1Sha384,
                 S::RsaPkcs1Sha512,
             ],
-            Self::PostQuantum => &[
+            Self::PostQuantum | Self::PostQuantumHybrid => &[
                 S::MlDsa65,
                 S::MlDsa87,
                 S::EcdsaSecp256r1Sha256,
@@ -322,11 +331,15 @@ impl Profile {
     ///
     /// Every profile is available in the default build. In a build with
     /// `--cfg ic_approved_only`, where IronCrypto leaves out X25519, Ed25519
-    /// and ChaCha20-Poly1305, the default and post-quantum profiles, which
+    /// and ChaCha20-Poly1305, the default and both post-quantum profiles, which
     /// name them, are not; the FIPS 140-3, CNSA 1.0, CNSA 2.0 and DAL-A
     /// profiles, which use only approved algorithms, are. `REQ-APPR-001`.
     pub const fn available(self) -> bool {
-        !(cfg!(ic_approved_only) && matches!(self, Self::Default | Self::PostQuantum))
+        !(cfg!(ic_approved_only)
+            && matches!(
+                self,
+                Self::Default | Self::PostQuantum | Self::PostQuantumHybrid
+            ))
     }
 
     /// How many key shares a client sends in its first flight. Two for the
@@ -740,7 +753,7 @@ impl Common {
     }
 
     /// Check the configuration can produce a handshake, and pass the FIPS gate
-    /// when required. `REQ-CFG-002`, `REQ-CFG-003`.
+    /// when required. `REQ-CFG-002`, `REQ-CFG-003`, `REQ-CFG-011`.
     pub fn validate(&self) -> Result<()> {
         if self.suites.is_empty() || self.groups.is_empty() || self.schemes.is_empty() {
             return Err(Error::new(
@@ -758,6 +771,17 @@ impl Common {
             return Err(Error::new(
                 ErrorKind::InvalidConfig,
                 "a configured group is not implemented",
+            ));
+        }
+        if self.profile == Profile::PostQuantumHybrid
+            && self
+                .groups
+                .iter()
+                .any(|g| !self.profile.groups().contains(g))
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidConfig,
+                "the post-quantum hybrid profile requires an RFC 10024 group",
             ));
         }
         if self.schemes.iter().any(|s| !VERIFY_SCHEMES.contains(s)) {
@@ -945,7 +969,7 @@ impl ClientConfig {
         self
     }
 
-    /// Check the configuration.
+    /// Check the configuration. The hybrid profile refuses 0-RTT. REQ-CFG-011.
     pub fn validate(&self) -> Result<()> {
         self.common.validate()?;
         // REQ-APPR-003: refused here, not when the first connection starts.
@@ -969,6 +993,12 @@ impl ClientConfig {
                     "the CNSA profiles require certificate authentication, not an external PSK alone",
                 ));
             }
+        }
+        if self.common.profile == Profile::PostQuantumHybrid && self.early_data {
+            return Err(Error::new(
+                ErrorKind::InvalidConfig,
+                "the post-quantum hybrid profile forbids early data",
+            ));
         }
         // REQ-CONN-013: requirements that cannot be checked in time, or met.
         if !self.common.required_properties.is_empty() && self.early_data {
@@ -1180,7 +1210,7 @@ impl ServerConfig {
         out
     }
 
-    /// Check the configuration.
+    /// Check the configuration. The hybrid profile refuses 0-RTT. REQ-CFG-011.
     pub fn validate(&self) -> Result<()> {
         self.common.validate()?;
         if self.identities.is_empty() && self.external_psks.is_empty() {
@@ -1203,6 +1233,12 @@ impl ServerConfig {
                     "the CNSA profiles require certificate authentication, not an external PSK alone",
                 ));
             }
+        }
+        if self.common.profile == Profile::PostQuantumHybrid && self.early_data.is_some() {
+            return Err(Error::new(
+                ErrorKind::InvalidConfig,
+                "the post-quantum hybrid profile forbids early data",
+            ));
         }
         // REQ-CONN-013: requirements that cannot be checked in time, or met
         // during the handshake. On-demand authentication happens after it:

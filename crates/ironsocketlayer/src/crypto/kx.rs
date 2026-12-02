@@ -2,12 +2,12 @@
 //!
 //! Classical ECDHE (X25519, P-256, P-384, P-521), pure ML-KEM-512, ML-KEM-768 and
 //! ML-KEM-1024 (draft-ietf-tls-mlkem), and three hybrids
-//! (draft-ietf-tls-ecdhe-mlkem): X25519MLKEM768, SecP256r1MLKEM768 and
+//! (RFC 10024): X25519MLKEM768, SecP256r1MLKEM768 and
 //! SecP384r1MLKEM1024.
 //!
 //! # Hybrid encodings
 //!
-//! The two hybrids do not order their components the same way, and getting it
+//! The hybrids do not order their components the same way, and getting it
 //! wrong produces a handshake that fails only against other implementations:
 //!
 //! | group               | client share      | server share       | secret        |

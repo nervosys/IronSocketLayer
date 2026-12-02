@@ -142,7 +142,7 @@ wire_enum! {
 }
 
 wire_enum! {
-    /// `NamedGroup` for key exchange (RFC 8446 §4.2.7, draft-ietf-tls-ecdhe-mlkem,
+    /// `NamedGroup` for key exchange (RFC 8446 §4.2.7, RFC 10024,
     /// draft-ietf-tls-mlkem).
     NamedGroup: u16 {
         /// NIST P-256 ECDHE.
