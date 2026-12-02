@@ -18,6 +18,27 @@ on its own.
 A flaw in a cryptographic primitive belongs to IronCrypto: report it to
 `nervosys/IronCrypto`. IronSocketLayer implements no primitive.
 
+## Hybrid TLS deployments
+
+Select `Profile::PostQuantumHybrid` on TLS 1.3 and QUIC clients and servers
+that require a hybrid key exchange. The profile offers the three [RFC 10024
+groups](https://www.rfc-editor.org/rfc/rfc10024.html) with
+SecP384r1MLKEM1024 first. Resumed sessions still use a fresh hybrid exchange.
+The profile disables 0-RTT because early-data keys precede that exchange.
+Where the peer set requires category 5, set the group list on both ends to
+SecP384r1MLKEM1024 only.
+
+Check the negotiated group and authentication separately in the
+`SessionReport` when inventorying TLS deployments for migration.
+For National Security Systems subject to CNSA 2.0, use the separate
+`intent:national-security-system` selector and account for validation
+requirements in product selection. [NSA transition advisory](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/)
+
+For agent-to-agent endpoints, configure mutual authentication and authorize
+each peer's verified certificate identity only for its assigned service.
+Limit endpoint exposure, segment agent services, and forward connection
+events to a separately protected monitoring system. [CISA defensive guidance](https://www.cisa.gov/news-events/alerts/2026/11/30/defending-against-malicious-use-agentic-offensive-frameworks)
+
 ## What this project can and cannot claim
 
 **IronSocketLayer is not FIPS 140-3 validated and not DO-178C certified**, and

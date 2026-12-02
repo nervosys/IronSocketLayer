@@ -86,6 +86,23 @@ fn a_ticket_resumes_without_certificates_and_keeps_post_quantum_key_exchange() {
     exchange(&mut c, &mut s);
 }
 
+/// REQ-CFG-011: session tickets still require a fresh RFC 10024 exchange.
+#[test]
+fn strict_hybrid_resumption_uses_a_fresh_category_five_exchange() {
+    let pki = Pki::new(KeyKind::EcdsaP256, "server.test");
+    let cc = Arc::new(pki.client_config(Profile::PostQuantumHybrid));
+    let sc = Arc::new(pki.server_config(Profile::PostQuantumHybrid));
+    first_session(&cc, &sc, "server.test");
+    let (mut client, mut server) = connect(cc, sc, "server.test").unwrap();
+    for report in [client.report(), server.report()] {
+        assert!(report.resumed);
+        assert_eq!(report.group, Some(NamedGroup::SecP384r1MlKem1024));
+        assert!(report.has(Property::ForwardSecrecy));
+        assert!(report.has(Property::PostQuantumKeyExchange));
+    }
+    exchange(&mut client, &mut server);
+}
+
 /// REQ-PSK-004: a ticket is used once; the next connection needs a new one.
 #[test]
 fn tickets_are_single_use() {

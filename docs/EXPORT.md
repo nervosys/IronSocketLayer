@@ -115,7 +115,7 @@ CRYPTOGRAPHIC FUNCTIONALITY
     Certificates        X.509 path validation and issuance (RFC 5280); CRLs;
                         ML-DSA in X.509 (RFC 9881)
     Post-quantum TLS    ML-KEM key exchange and hybrids
-                        (draft-ietf-tls-mlkem, draft-ietf-tls-ecdhe-mlkem);
+                        (draft-ietf-tls-mlkem, RFC 10024);
                         ML-DSA signatures (draft-ietf-tls-mldsa); the
                         algorithms themselves are FIPS 203 and FIPS 204, from
                         IronCrypto
