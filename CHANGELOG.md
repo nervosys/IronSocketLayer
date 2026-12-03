@@ -16,9 +16,33 @@ versions may change the API.
   instead of `profile:post-quantum`, so long-lived confidentiality no longer
   rests on a lattice-only group after the 2026-11-30 module-lattice result
   (Anthropic's lattice paper; see SECURITY.md).
-  `profile:post-quantum` is unchanged, and `intent:national-security-system`
-  still selects `profile:cnsa-2`, which names ML-KEM-1024 as CNSA 2.0 does.
-- SECURITY.md cites the 2026-11-30 lattice result and CIRG's assessment, pinned.
+- **Breaking:** `profile:cnsa-2` is now the hybrid, exclusive
+  national-security profile (owner decisions D1 and D3, 2026-12-03; NSA CSA
+  PP-26-4956 actions 2 and 5): SecP384r1MLKEM1024 only, TLS_AES_256_GCM_SHA384
+  only, and ECDSA P-384 with SHA-384 on the handshake and every certificate,
+  in place of ML-KEM-1024 and ML-DSA-87 alone. Peers need P-384 certificates.
+  A configuration under a CNSA profile that adds a suite, group or scheme, or
+  ECH, is `error:invalid-config` (REQ-CFG-012). The composite ML-DSA-87 +
+  ECDSA-P384 signature joins the profile once IronCrypto has it and TLS has a
+  code point. `intent:national-security-system` still selects it.
+  Chains are held to IronPKI's CNSA policy (`x509::verify_cnsa_chain`,
+  `x509::check_cnsa_keys`: P-384 keys and anchor, ECDSA P-384 signatures),
+  which is on IronPKI's unreleased cnsa-hybrid branch: this needs an IronPKI
+  release carrying it before it can be published.
+- `profile:post-quantum` no longer offers standalone ML-KEM-768: no named
+  profile offers a lattice-only group, and no intent reaches one.
+- `profile:default` offers AES-256-GCM first and P-384 before P-256, with
+  AES-128-GCM and the classical groups kept; it remains the general-purpose,
+  hybrid-first profile with classical fallback, documented as not for NSS.
+- A server offered a ticket it can resume chooses one of its suites with the
+  ticket's hash, as it already did for external PSKs, so a ticket issued under
+  another hash than the server's first suite still resumes.
+- `isl inventory` (MCP `crypto_inventory`): a CBOM-like inventory of every
+  negotiable algorithm with its FIPS, post-quantum and CNSA standing.
+  `isl probe` accepts several targets and attaches a `cnsa` assessment to each
+  result (also in the MCP `tls_probe` tool).
+- SECURITY.md cites the 2026-11-30 lattice result and CIRG's assessment, pinned,
+  and maps the NSA CSA's six actions and the other advisories.
 
 ## 0.8.0 (2026-11-10)
 

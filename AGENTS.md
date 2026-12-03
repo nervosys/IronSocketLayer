@@ -33,8 +33,11 @@ unavailable profile; it never falls back.
 
 ## When the answer is "unavailable", stop
 
-Every profile is available in the default build, including `profile:cnsa-2`
-(ML-KEM-1024, ML-DSA-87, AES-256, with the FIPS gate on). A build without an
+Every profile is available in the default build, including `profile:cnsa-2`,
+the exclusive national-security profile (SecP384r1MLKEM1024,
+AES-256-GCM-SHA384, ECDSA P-384, with the FIPS gate on; never a lattice
+algorithm alone). Do not add to it: a configuration under it that names
+anything else is refused. A build without an
 algorithm a profile needs reports it unavailable instead: built with
 IronCrypto's `--cfg ic_approved_only` ([docs/APPROVED-ONLY.md](docs/APPROVED-ONLY.md)),
 `profile:default` and `profile:post-quantum` are unavailable, and so is every

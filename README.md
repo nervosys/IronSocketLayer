@@ -61,13 +61,14 @@ pins the peer's public key instead, which is stricter and easier to provision.
 | Protocol | TLS 1.3 (RFC 8446), client and server: full handshake, RFC 9266 channel binding in one call (`channel_binding()`), HelloRetryRequest with cookie, mutual authentication, KeyUpdate, **post-handshake client authentication** (step-up: `request_client_auth()` before a privileged operation), **0-RTT early data** (opt-in, TLS over TCP and QUIC, replay guard and freshness window on the server; rejected data returned, never silently resent), **external PSKs** (for devices and agent pairs with no PKI; 256-bit minimum, still with a fresh key exchange), **session resumption** (PSK with (EC)DHE only, stateless AES-256-GCM tickets, single-use on the client, so resumption keeps forward secrecy and post-quantum key exchange), exporters (RFC 8446 §7.5, for RFC 9266 channel binding), ALPN, SNI, close_notify, middlebox compatibility mode |
 | QUIC | TLS for QUIC (RFC 9001), QUIC v1 and v2 (RFC 9369): CRYPTO-frame levels, transport parameters, Initial / Handshake / 1-RTT packet protection, header protection, 1-RTT key update |
 | Cipher suites | TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384, TLS_CHACHA20_POLY1305_SHA256 |
-| Key exchange | **X25519MLKEM768**, **SecP256r1MLKEM768**, **ML-KEM-512**, **ML-KEM-768**, X25519, P-256, P-384, P-521; **SecP384r1MLKEM1024** and **ML-KEM-1024** on request (not offered by default: their shares exceed 1.5 KB) |
+| Key exchange | **X25519MLKEM768**, **SecP256r1MLKEM768**, **SecP384r1MLKEM1024**, X25519, P-256, P-384, P-521; **ML-KEM-512**, **ML-KEM-768** and **ML-KEM-1024** alone by explicit configuration only (no named profile offers a lattice-only group) |
 | Signatures | **ML-DSA-44**, **ML-DSA-65**, **ML-DSA-87**, ECDSA P-256/P-384/P-521, Ed25519, RSA-PSS (2048–4096), RSA PKCS#1 v1.5 in certificates only |
 | PKI | RFC 5280 path building and validation, name constraints (dNSName, iPAddress), EKU, RFC 6125 name matching with no CN fallback, wildcards refused directly over registry suffixes such as `co.uk`, SPKI pinning, a certificate builder for ephemeral agent identities, PKCS#8 and PEM loading (including OpenSSL's ML-DSA key format) |
 | Revocation | **CRLs** (RFC 5280 §5), checked along the whole path on both sides from a caller-filled `CrlStore`, with `require_crl` to demand coverage, and `x509::crl::build` so a private CA can revoke an agent. OCSP stapling (RFC 6066, RFC 6960): client policy `Off`, `IfStapled` (default) or `RequireStaple`; staples must be signed by the issuer or its certified delegate and be current; a revoked certificate is always fatal. Servers staple a supplied response, and `x509::ocsp::build_response` mints one for a private CA. |
 | Constrained links | `record_size_limit` (RFC 8449) in both directions |
 | Privacy | **Encrypted Client Hello** (RFC 9849, HPKE per RFC 9180), client and server, over TCP and QUIC, including HelloRetryRequest and `retry_configs`. Configured ECH is used or the connection fails; the real name is never sent in the clear as a fallback. `isl probe --ech` fetches the host's configuration over DNS-over-HTTPS. Without a configuration, clients (both engines) send ECH GREASE by default, so the connections that do use ECH do not stand out. |
-| Profiles | `default`, `post-quantum`, `post-quantum-hybrid`, `fips-140-3`, `cnsa-1`, `cnsa-2` (ML-KEM-1024, ML-DSA-87, AES-256), `dal-a` |
+| Profiles | `default` (general-purpose: hybrid first, classical fallback, AES-256 first), `post-quantum`, `post-quantum-hybrid`, `fips-140-3`, `cnsa-1`, `cnsa-2` (the exclusive national-security profile: SecP384r1MLKEM1024, AES-256-GCM-SHA384, ECDSA P-384; never a lattice algorithm alone), `dal-a` |
+| Crypto inventory | `isl inventory --json` (MCP `crypto_inventory`): every negotiable algorithm with its FIPS, post-quantum and CNSA standing and where it is offered; `isl probe <host>...` flags each endpoint's negotiated algorithms against the CNSA tables and `profile:cnsa-2` (see [SECURITY.md](SECURITY.md)) |
 | Targets | `std`; `no_std + alloc` (builds for `thumbv7em-none-eabihf`); a separate fixed-capacity TLS 1.3 engine, `fixed::Connection`, over caller-owned storage with no allocation after initialization (host-tested; see [READINESS.md](docs/READINESS.md)) |
 
 Named in the ontology but not implemented: X448, Ed448 and the
@@ -106,11 +107,14 @@ in-memory tests are backed by handshakes with independent implementations:
   both ways (`s_server -psk -nocert`, `s_client -psk`); and 0-RTT both ways
   (`s_server -early_data` answers a request IronSocketLayer sent only as early
   data, and `s_client -early_data` reports its early data accepted).
-* **CNSA 2.0 with OpenSSL 3.5** (`tests/openssl_cnsa2.rs`), both ways:
-  `profile:cnsa-2` with the FIPS gate on, against an OpenSSL restricted to
-  MLKEM1024, TLS_AES_256_GCM_SHA384 and mldsa87. The client verifies an
-  OpenSSL-generated ML-DSA-87 certificate, and OpenSSL verifies an
-  all-ML-DSA-87 chain IronSocketLayer issued.
+* **The national-security profile with OpenSSL 3.5** (`tests/openssl_cnsa2.rs`),
+  both ways: `profile:cnsa-2` with the FIPS gate on, against an OpenSSL
+  restricted to SecP384r1MLKEM1024, TLS_AES_256_GCM_SHA384 and
+  ecdsa_secp384r1_sha384; the client verifies an OpenSSL-generated P-384
+  certificate, and OpenSSL verifies an all-P-384 chain IronSocketLayer
+  issued. Rewritten for the hybrid profile on 2026-12-03 and not yet run
+  against OpenSSL; through 0.8.0 the same test passed with ML-KEM-1024 and
+  ML-DSA-87.
 * **CNSA 1.0 with OpenSSL 3.5** (`tests/openssl_cnsa1.rs`): `profile:cnsa-1`
   with the FIPS gate on verifies an RSA-3072 chain OpenSSL signed with
   sha384WithRSAEncryption, as RFC 9151 section 5.2 requires, and the server
