@@ -5,9 +5,17 @@ versions may change the API.
 
 ## Unreleased
 
-- Added `profile:post-quantum-hybrid` for TLS 1.3 and QUIC deployments that
-  require hybrid key exchange. It prefers SecP384r1MLKEM1024, offers the two
-  other RFC 10024 hybrids for interoperability, and refuses 0-RTT.
+- Added `profile:post-quantum-hybrid`, the strict profile for TLS 1.3 and QUIC
+  deployments that require hybrid key exchange (RFC 10024). It prefers
+  SecP384r1MLKEM1024, keeps X25519MLKEM768 and SecP256r1MLKEM768 for
+  interoperability, accepts no other group, and refuses 0-RTT. A strict server
+  sends a HelloRetryRequest to a client that supports SecP384r1MLKEM1024 but
+  sent another share. See SECURITY.md.
+- `intent:harvest-now-decrypt-later` now selects `profile:post-quantum-hybrid`
+  instead of `profile:post-quantum`, so long-lived confidentiality no longer
+  rests on a lattice-only group after the 2026-11-30 module-lattice result.
+  `profile:post-quantum` is unchanged, and `intent:national-security-system`
+  still selects `profile:cnsa-2`, which names ML-KEM-1024 as CNSA 2.0 does.
 
 ## 0.8.0 (2026-11-10)
 

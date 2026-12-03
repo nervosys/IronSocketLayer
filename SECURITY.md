@@ -20,24 +20,85 @@ A flaw in a cryptographic primitive belongs to IronCrypto: report it to
 
 ## Hybrid TLS deployments
 
-Select `Profile::PostQuantumHybrid` on TLS 1.3 and QUIC clients and servers
-that require a hybrid key exchange. The profile offers the three [RFC 10024
-groups](https://www.rfc-editor.org/rfc/rfc10024.html) with
-SecP384r1MLKEM1024 first. Resumed sessions still use a fresh hybrid exchange.
-The profile disables 0-RTT because early-data keys precede that exchange.
-Where the peer set requires category 5, set the group list on both ends to
-SecP384r1MLKEM1024 only.
+`Profile::PostQuantumHybrid` (`profile:post-quantum-hybrid`) is the strict
+profile for TLS 1.3 and QUIC clients and servers that require a hybrid key
+exchange. It offers the three [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)
+groups in this order:
 
-Check the negotiated group and authentication separately in the
-`SessionReport` when inventorying TLS deployments for migration.
-For National Security Systems subject to CNSA 2.0, use the separate
-`intent:national-security-system` selector and account for validation
-requirements in product selection. [NSA transition advisory](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/)
+1. SecP384r1MLKEM1024 (category 5), preferred;
+2. X25519MLKEM768 and SecP256r1MLKEM768 (category 3), kept for
+   interoperability with peers that have not deployed the category-5 group.
 
-For agent-to-agent endpoints, configure mutual authentication and authorize
-each peer's verified certificate identity only for its assigned service.
-Limit endpoint exposure, segment agent services, and forward connection
-events to a separately protected monitoring system. [CISA defensive guidance](https://www.cisa.gov/news-events/alerts/2026/11/30/defending-against-malicious-use-agentic-offensive-frameworks)
+CIRG recommends the highest security level each application can carry, so use
+the profile as is where both ends can afford the larger key shares (about 1.7
+KB each way for the category-5 group), and set the group list on both ends to
+SecP384r1MLKEM1024 only where the peer set requires category 5. Leave
+X25519MLKEM768 in the list while any peer you must talk to lacks the larger
+group. A strict server asks a client that supports the category-5 group but
+sent another share to retry with it, so the fallback is used only when the
+peer does not offer the preferred group.
+
+What the profile enforces, each with a test (REQ-CFG-011):
+
+- No classical-only or standalone ML-KEM group can be negotiated. A group list
+  with any other entry is `error:invalid-config` in every engine constructor,
+  and a peer that offers only such groups fails the handshake.
+- Resumed sessions still run a fresh hybrid exchange.
+- 0-RTT is refused at configuration time, because early-data keys precede that
+  exchange.
+- There is no TLS 1.2 fallback in this library.
+
+`intent:harvest-now-decrypt-later` selects this profile, because a
+lattice-only group is no longer the recommendation for long-lived
+confidentiality. `intent:national-security-system` stays on `profile:cnsa-2`,
+because CNSA 2.0 names ML-KEM-1024. A deployment that wants the hybrid instead
+uses `profile:post-quantum-hybrid`; its category-5 group SecP384r1MLKEM1024 is
+ML-KEM-1024 plus P-384, but that is a different profile, not CNSA 2.0
+conformance by itself.
+
+The other profiles are not strict. `profile:default` offers X25519 and the
+NIST curves as fallbacks, and neither it nor `profile:post-quantum` offers
+SecP384r1MLKEM1024. `profile:post-quantum` also accepts standalone ML-KEM-768,
+and `profile:cnsa-2` uses standalone ML-KEM-1024. Signature algorithms are a separate choice:
+the hybrid profile does not require post-quantum certificates, so read
+`group` and the authentication in the `SessionReport` separately when
+inventorying TLS deployments for migration.
+
+## Advisories (2026-11-30 / 2026-12-02)
+
+- **NSA press release, 2026-12-02**, ["NSA Advises Immediate Transition to
+  Post-Quantum Cryptography to Protect National Security
+  Systems"](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/).
+  It tells National Security Systems owners, operators and vendors to
+  prioritize implementation of CNSA 2.0 and to inventory cryptographic
+  dependencies. This library's part: the hybrid profile above prefers the
+  category-5 group, `intent:national-security-system` selects `profile:cnsa-2`,
+  and the `SessionReport` records the negotiated group and suite for
+  inventory. Conformance to an algorithm suite is not a validation: neither
+  IronSocketLayer nor IronCrypto is CMVP validated, and nothing here is NSA
+  approved.
+- **NSA Cybersecurity Advisory, "Immediate Actions to Push Toward
+  Post-Quantum"** (2026-12-01), the companion advisory. It has not been read
+  for this repository, so no requirement is attributed to it.
+  <!-- TODO(advisory-csa): map its specific actions to profiles and intents once the owner supplies the PDF. -->
+- **ONCD/NSA/CISA joint statement, 2026-12-02.** It reports recent discoveries
+  affecting some cryptographic systems in use, judges they do not present an
+  immediate and widespread threat, and urges industry and government to
+  expeditiously upgrade. It adds no known obligation; the hybrid profile and
+  algorithm-agile configuration are how this library supports the upgrade.
+- **CISA alert, 2026-11-30**, ["Defending Against Malicious Use of Agentic
+  Offensive Frameworks"](https://www.cisa.gov/news-events/alerts/2026/11/30/defending-against-malicious-use-agentic-offensive-frameworks).
+  It is operational and says nothing about cryptography, so it is not cited
+  for any algorithm choice. Its measures that touch a TLS deployment are
+  limiting internet-facing assets, least privilege, network segmentation, and
+  offloading logs to a protected SIEM. For agent-to-agent endpoints this
+  library's own advice, not CISA's, is to configure mutual authentication and
+  authorize each peer's verified certificate identity only for its assigned
+  service.
+
+IronWall and IronFortress are consumers of this stack, not members of it. The
+stack is IronCrypto, IronProof, IronEvidence, IronKeys, IronPKI,
+IronPrivacyGuard and IronSocketLayer.
 
 ## What this project can and cannot claim
 

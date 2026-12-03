@@ -470,7 +470,7 @@ pub static REGISTRY: &[Entry] = &[
         standards: &["draft-ietf-tls-mlkem", "FIPS 203", "CNSA 2.0"],
         constraints: &[KEM_ENCAPS_CHECK, ONE_SHOT_EPHEMERAL],
         edges: &[built("ic:ml-kem-1024")],
-        notes: "Client share: ML-KEM-1024 ek (1568). Server share: ciphertext (1568). Not offered by default: the shares are large. Do not substitute ML-KEM-768 where CNSA 2.0 is required.",
+        notes: "Client share: ML-KEM-1024 ek (1568). Server share: ciphertext (1568). Not offered by profile:default or profile:post-quantum: the shares are large. profile:post-quantum-hybrid offers it first. Do not substitute ML-KEM-768 where CNSA 2.0 is required.",
         ..Entry::BASE
     },
     Entry {
@@ -516,7 +516,7 @@ pub static REGISTRY: &[Entry] = &[
         standards: &["RFC 10024", "FIPS 203", "SP 800-56A", "SP 800-56Cr2"],
         constraints: &[HYBRID_ORDER, VALIDATE_SHARE, KEM_ENCAPS_CHECK, ONE_SHOT_EPHEMERAL],
         edges: &[built("ic:ecdh-p384"), built("ic:ml-kem-1024"), pairs("group:secp384r1")],
-        notes: "Client share: P-384 point (97) || ML-KEM ek (1568). Server share: P-384 point (97) || ciphertext (1568). Secret: ECDH secret || ML-KEM secret. Not offered by default: the shares are large.",
+        notes: "Client share: P-384 point (97) || ML-KEM ek (1568). Server share: P-384 point (97) || ciphertext (1568). Secret: ECDH secret || ML-KEM secret. Not offered by profile:default or profile:post-quantum: the shares are large. profile:post-quantum-hybrid offers it first.",
         ..Entry::BASE
     },
     // --- signature schemes ----------------------------------------------------
