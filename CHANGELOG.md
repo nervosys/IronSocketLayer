@@ -16,6 +16,7 @@ versions may change the API.
   rests on a lattice-only group after the 2026-11-30 module-lattice result.
   `profile:post-quantum` is unchanged, and `intent:national-security-system`
   still selects `profile:cnsa-2`, which names ML-KEM-1024 as CNSA 2.0 does.
+- SECURITY.md cites the 2026-11-30 lattice result and CIRG's assessment, pinned.
 
 ## 0.8.0 (2026-11-10)
 

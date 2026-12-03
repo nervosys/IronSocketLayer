@@ -100,6 +100,34 @@ IronWall and IronFortress are consumers of this stack, not members of it. The
 stack is IronCrypto, IronProof, IronEvidence, IronKeys, IronPKI,
 IronPrivacyGuard and IronSocketLayer.
 
+## Research results and expert assessments (2026-11-30)
+
+**Lattice cryptanalysis, November 2026.** Anthropic's paper "Galactic
+quasi-polynomial quantum algorithms for integral and module lattices",
+formalized in Lean
+([anthropics/formal-math at commit 487d55985d80f85f6b749248c513ec43eae38336, `lattices/`](https://github.com/anthropics/formal-math/tree/487d55985d80f85f6b749248c513ec43eae38336/lattices)),
+gives quantum algorithms for random search Module-LWE that are
+quasi-polynomial in the ring degree when the module rank is polylogarithmic.
+The formalization proves its statements on ML-KEM-like schemes to hold from
+ring degree 2^29 for key recovery and 2^30 for message recovery, and on
+ML-DSA-like keys from 2^30 for recovery of s1; these are where the statements
+are proved to hold, not lower bounds. FIPS 203 and 204 fix the degree at 256,
+and the authors state that the algorithms are not practical for the parameter
+sets of ML-KEM and ML-DSA. The Cryptography Incident Review Group's
+["Initial Assessment of Anthropic's Findings on Lattice Cryptography"](https://cirg.org/statements/1/)
+(2026-11-30;
+[archived](https://web.archive.org/web/20261130231515/https://cirg.org/statements/1/))
+finds the attack far short of compromising the current NIST standards. It
+recommends continuing the transition, the highest security level each
+application can support and agile designs, and encourages hybrids that
+combine schemes based on different mathematical foundations. Neither source
+shows an attack that reaches any parameter set in use. IronSocketLayer's
+`profile:post-quantum-hybrid` offers only the RFC 10024 groups, each ML-KEM
+with ECDHE: SecP384r1MLKEM1024 first, and X25519MLKEM768 and
+SecP256r1MLKEM768 for interoperability; `profile:post-quantum` also accepts
+standalone ML-KEM-768 and `profile:cnsa-2` uses standalone ML-KEM-1024, and
+neither of those is a hybrid.
+
 ## What this project can and cannot claim
 
 **IronSocketLayer is not FIPS 140-3 validated and not DO-178C certified**, and
