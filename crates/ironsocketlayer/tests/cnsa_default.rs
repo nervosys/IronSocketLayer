@@ -1,8 +1,11 @@
 //! `profile:default` is CNSA first, post-quantum fallback (owner decision D5,
 //! 2026-12-03; NSA CSA PP-26-4956): SecP384r1MLKEM1024 first, X25519MLKEM768
-//! second, never a classical-only group; TLS_AES_256_GCM_SHA384 first,
+//! second, never a classical-only group in a server; TLS_AES_256_GCM_SHA384 first,
 //! ChaCha20-Poly1305 second, no AES-128; ECDSA P-384 for what we sign with.
 //! Where a session lands short of CNSA 2.0 the session report says so (D6).
+//! Owner amendment D5a: a *client* appends P-384, X25519 and P-256 as a last
+//! resort, so it still reaches a server with no post-quantum hybrid; that
+//! session is reported not quantum-safe. A server stays post-quantum only.
 //!
 //! Not in a build with `--cfg ic_approved_only`: the default names X25519 and
 //! ChaCha20-Poly1305, which that build leaves out, so it is unavailable there.
@@ -37,6 +40,18 @@ fn the_defaults_first_choices_are_the_cnsa_2_profiles() {
     assert_eq!(d.groups()[0], CNSA_HYBRID);
     assert_eq!(d.groups(), &[CNSA_HYBRID, FALLBACK_HYBRID]);
     assert_eq!(
+        d.client_fallback_groups(),
+        &[
+            NamedGroup::Secp384r1,
+            NamedGroup::X25519,
+            NamedGroup::Secp256r1
+        ]
+    );
+    // Nothing else has a client fallback, the exclusive profile least of all.
+    for p in Profile::ALL.iter().filter(|p| **p != Profile::Default) {
+        assert!(p.client_fallback_groups().is_empty(), "{p:?}");
+    }
+    assert_eq!(
         d.suites(),
         &[
             CipherSuite::TlsAes256GcmSha384,
@@ -64,8 +79,10 @@ fn the_defaults_first_choices_are_the_cnsa_2_profiles() {
     );
 }
 
-/// No classical-only group, no lattice group alone, and no AES-128, anywhere
-/// in the default; and the explicit compatibility profile is where they are.
+/// No classical-only group, no lattice group alone, and no AES-128, in the
+/// default's own lists, which are the server's; the client's classical last
+/// resort is a separate list (D5a), and the compatibility profile is where
+/// the old behaviour is.
 #[test]
 fn the_default_has_no_classical_only_group_and_no_aes_128() {
     let d = Profile::Default;
@@ -88,6 +105,18 @@ fn the_default_has_no_classical_only_group_and_no_aes_128() {
         );
     }
     assert!(!d.suites().contains(&CipherSuite::TlsAes128GcmSha256));
+    // A server offers the hybrids and nothing else; a client the hybrids
+    // first and then the classical last resort, never a lattice group alone
+    // and never AES-128.
+    let pki = Pki::new(KeyKind::EcdsaP384, "default.test");
+    assert_eq!(pki.server_config(d).common.groups, d.groups());
+    let client_groups = pki.client_config(d).common.groups;
+    assert_eq!(client_groups[..2], *d.groups());
+    assert_eq!(client_groups[2..], *d.client_fallback_groups());
+    assert!(!client_groups.iter().any(|g| matches!(
+        g,
+        NamedGroup::MlKem512 | NamedGroup::MlKem768 | NamedGroup::MlKem1024
+    )));
     let entry = isl_ontology::profiles::get("profile:default").unwrap();
     for id in entry.groups {
         assert!(
@@ -123,13 +152,24 @@ fn client_hello(config: ironsocketlayer::config::ClientConfig) -> ClientHello {
 }
 
 /// What the default client puts on the wire: the two hybrids, with a key
-/// share for each so a peer with only the second costs no round trip, and
-/// nothing classical-only; AES-256-GCM then ChaCha20-Poly1305.
+/// share for each so a peer with only the second costs no round trip, then
+/// the classical last resort (P-384, X25519, P-256, with no share of their
+/// own: a server that picks one sends a HelloRetryRequest); AES-256-GCM then
+/// ChaCha20-Poly1305.
 #[test]
 fn the_default_client_offers_the_cnsa_hybrid_then_the_fallback() {
     let pki = Pki::new(KeyKind::EcdsaP384, "default.test");
     let ch = client_hello(pki.client_config(Profile::Default));
-    assert_eq!(ch.groups, [CNSA_HYBRID, FALLBACK_HYBRID]);
+    assert_eq!(
+        ch.groups,
+        [
+            CNSA_HYBRID,
+            FALLBACK_HYBRID,
+            NamedGroup::Secp384r1,
+            NamedGroup::X25519,
+            NamedGroup::Secp256r1
+        ]
+    );
     assert_eq!(
         ch.key_shares.iter().map(|(g, _)| *g).collect::<Vec<_>>(),
         [CNSA_HYBRID, FALLBACK_HYBRID]
@@ -255,30 +295,16 @@ fn a_classical_peer_signature_is_reported_as_accepted() {
     assert!(d.recommendations.join(" ").contains("ECDSA P-384"));
 }
 
-/// The default never ends in classical-only key exchange: a server that
-/// offers only X25519, or only classical P-384, is refused, and so is a
-/// client that offers only those, whichever side we are.
+/// A server under the default never ends in classical-only key exchange: a
+/// client that offers only X25519, P-384 or P-256 is refused.
 #[test]
-fn classical_only_peers_are_refused_in_both_directions() {
+fn a_default_server_refuses_a_classical_only_client() {
     let pki = Pki::new(KeyKind::EcdsaP384, "default.test");
     for group in [
         NamedGroup::X25519,
         NamedGroup::Secp384r1,
         NamedGroup::Secp256r1,
     ] {
-        // A peer server (the compatibility profile, narrowed to one group).
-        let mut sc = pki.server_config(Profile::Compat);
-        sc.common.groups = vec![group];
-        let f = connect(
-            Arc::new(pki.client_config(Profile::Default)),
-            Arc::new(sc),
-            "default.test",
-        )
-        .err()
-        .unwrap_or_else(|| panic!("a server offering only {group:?} was accepted"));
-        assert!(f.client.is_some() || f.server.is_some(), "{group:?}");
-
-        // A peer client.
         let mut cc = pki.client_config(Profile::Compat);
         cc.common.groups = vec![group];
         let f = connect(
@@ -290,6 +316,46 @@ fn classical_only_peers_are_refused_in_both_directions() {
         .unwrap_or_else(|| panic!("a client offering only {group:?} was accepted"));
         assert!(f.server.is_some(), "{group:?}: {f:?}");
     }
+}
+
+/// D5a: a default client reaches a server that offers no post-quantum hybrid,
+/// and the report says so: not quantum-safe, why, and the recommendation.
+#[test]
+fn a_default_client_reaches_a_classical_only_server_flagged() {
+    let pki = Pki::new(KeyKind::EcdsaP384, "default.test");
+    for group in [
+        NamedGroup::X25519,
+        NamedGroup::Secp384r1,
+        NamedGroup::Secp256r1,
+    ] {
+        let mut sc = pki.server_config(Profile::Compat);
+        sc.common.groups = vec![group];
+        let (c, _) = connect(
+            Arc::new(pki.client_config(Profile::Default)),
+            Arc::new(sc),
+            "default.test",
+        )
+        .unwrap_or_else(|f| panic!("{group:?}: {f:?}"));
+        let r = c.report();
+        assert_eq!(r.group, Some(group));
+        assert!(!r.has(Property::PostQuantumKeyExchange));
+        let d = diagnostic(r);
+        assert!(!d.reached && !d.quantum_safe);
+        assert!(d.reasons.join(" ").contains("NOT QUANTUM-SAFE"));
+        assert!(d.recommendations.join(" ").contains(
+            "the peer can enable SecP384r1MLKEM1024 (RFC 10024), as IronSocketLayer does"
+        ));
+        assert!(r.to_json().contains(r#""quantumSafe":false"#));
+    }
+    // A post-quantum session is quantum-safe, and says so.
+    let (c, _) = connect(
+        Arc::new(pki.client_config(Profile::Default)),
+        Arc::new(pki.server_config(Profile::Default)),
+        "default.test",
+    )
+    .unwrap();
+    assert!(diagnostic(c.report()).quantum_safe);
+    assert!(c.report().to_json().contains(r#""quantumSafe":true"#));
 }
 
 /// The compatibility profile is the way back: it still reaches an

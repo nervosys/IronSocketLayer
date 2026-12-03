@@ -4,7 +4,9 @@
 //! * a peer offering SecP384r1MLKEM1024 gets it (code point 0x11ED);
 //! * a peer offering only X25519MLKEM768 gets the fallback, and the session
 //!   report says CNSA 2.0 was not reached, why, and what the peer can do;
-//! * a peer offering only X25519 is refused.
+//! * a server offering only X25519 is reached by our client (owner amendment
+//!   D5a) and the session is flagged not quantum-safe; a client offering only
+//!   X25519 is refused by our server.
 //!
 //! Ignored by default because it needs `openssl` on PATH:
 //! `cargo test -p ironsocketlayer --test openssl_cnsa_default -- --ignored --test-threads=1`.
@@ -140,10 +142,17 @@ fn our_default_client_against_openssl_servers() {
     let json = r.to_json();
     assert!(json.contains(r#""cnsa2Reached":false"#), "{json}");
 
-    // 3. A server offering only X25519: refused, never classical-only.
-    let e = client_against(CLASSICAL_ONLY, "dc-classical")
-        .expect_err("a server offering only X25519 was accepted");
-    assert!(!e.is_empty());
+    // 3. A server offering only X25519: reached (owner amendment D5a: a
+    //    client may fall back to classical-only), and flagged not
+    //    quantum-safe, with the recommendation.
+    let r = client_against(CLASSICAL_ONLY, "dc-classical")
+        .expect("a default client reaches an X25519-only server");
+    assert_eq!(r.group, Some(NamedGroup::X25519));
+    let d = r.cnsa_diagnostic().unwrap();
+    assert!(!d.reached && !d.quantum_safe);
+    assert!(d.reasons.join(" ").contains("NOT QUANTUM-SAFE"));
+    assert!(d.recommendations.join(" ").contains("SecP384r1MLKEM1024"));
+    assert!(r.to_json().contains(r#""quantumSafe":false"#));
 }
 
 #[test]
@@ -167,7 +176,8 @@ fn openssl_clients_against_our_default_server() {
     assert!(d.recommendations.join(" ").contains("SecP384r1MLKEM1024"));
     assert!(r.to_json().contains(r#""cnsa2Reached":false"#));
 
-    // 3. A client offering only X25519: refused by our server.
+    // 3. A client offering only X25519: refused by our server, which stays
+    //    post-quantum only.
     let (r, _) = server_against(CLASSICAL_ONLY, "ds-classical");
     let e = r.expect_err("a client offering only X25519 was accepted");
     assert!(

@@ -312,6 +312,7 @@ impl SessionReport {
         );
         Some(CnsaDiagnostic {
             reached: d.reached,
+            quantum_safe: d.quantum_safe,
             negotiated_group: group,
             reasons: d.reasons,
             classical_acceptances: d.classical_acceptances,
@@ -449,6 +450,10 @@ impl SessionReport {
 pub struct CnsaDiagnostic {
     /// Every checked element was a CNSA 2.0 one.
     pub reached: bool,
+    /// The key exchange is post-quantum. False means the session is not
+    /// quantum-safe: a default client's classical last resort (owner
+    /// amendment D5a), recorded traffic is open to harvest-now-decrypt-later.
+    pub quantum_safe: bool,
     /// The key-exchange group that was negotiated.
     pub negotiated_group: NamedGroup,
     /// Why not, one sentence each; empty when `reached`.
@@ -465,6 +470,7 @@ impl CnsaDiagnostic {
         let mut o = JsonObject::new();
         o.str("assessedAgainst", "profile:cnsa-2");
         o.bool("cnsa2Reached", self.reached);
+        o.bool("quantumSafe", self.quantum_safe);
         o.str("keyExchangeGroup", self.negotiated_group.id());
         o.raw(
             "classicalAcceptances",

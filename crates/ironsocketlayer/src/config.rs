@@ -146,7 +146,11 @@ pub enum Profile {
     /// be classical, because the public web PKI is; each such acceptance is
     /// named in the session report. Not exclusive: that is [`Self::Cnsa2`].
     /// [`Self::Compat`] is the explicit way back to the old behaviour.
-    /// `REQ-CFG-013`.
+    /// A client, and only a client, appends P-384, X25519 and P-256 after the
+    /// hybrids ([`Self::client_fallback_groups`], owner amendment D5a): it
+    /// connects to a server with no post-quantum hybrid, and the session
+    /// report says it is not quantum-safe. A server under the default offers
+    /// the two hybrids only. `REQ-CFG-013`.
     Default,
     /// The behaviour of [`Self::Default`] before D5, kept as an explicit
     /// opt-in: X25519MLKEM768 first, classical groups kept as the fallback,
@@ -384,6 +388,25 @@ impl Profile {
         match self {
             Self::Cnsa1 | Self::Cnsa2 | Self::DalA => 3072,
             _ => 2048,
+        }
+    }
+
+    /// Groups a *client* appends after [`Self::groups`]: the last resort of
+    /// [`Self::Default`], connecting with classical-only key exchange when the
+    /// server offers no post-quantum hybrid (owner amendment D5a,
+    /// 2026-12-03): P-384, X25519, P-256, in that order. Servers never
+    /// offer them under the default, and the exclusive profiles have none.
+    /// A session that ends on one is reported as not quantum-safe
+    /// (`SessionReport::cnsa_diagnostic`). TLS 1.2, the other half of D5a's
+    /// last resort, is not implemented here, so there is no such fallback.
+    pub const fn client_fallback_groups(self) -> &'static [NamedGroup] {
+        match self {
+            Self::Default => &[
+                NamedGroup::Secp384r1,
+                NamedGroup::X25519,
+                NamedGroup::Secp256r1,
+            ],
+            _ => &[],
         }
     }
 
@@ -979,8 +1002,13 @@ pub struct ClientConfig {
 impl ClientConfig {
     /// A configuration for `profile`, verifying against `roots`.
     pub fn new(profile: Profile, roots: RootStore) -> Result<Self> {
+        let mut common = Common::for_profile(profile)?;
+        // D5a: the default client's classical last resort, after the hybrids.
+        common
+            .groups
+            .extend_from_slice(profile.client_fallback_groups());
         Ok(Self {
-            common: Common::for_profile(profile)?,
+            common,
             verification: PeerVerification::Roots(roots),
             identity: None,
             send_sni: true,

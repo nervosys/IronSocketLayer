@@ -303,7 +303,10 @@ const ASSESSED: &[&str] = &[
 /// or ChaCha20-Poly1305 in place of the CNSA hybrid or AES-256-GCM, and
 /// possibly a classical peer signature): the default's post-quantum fallback,
 /// graded as not reaching CNSA 2.0, with `diagnostic` saying why and
-/// recommending the CNSA option (owner decision D6); `cnsa-listed` when each
+/// recommending the CNSA option (owner decision D6); `not-quantum-safe` when
+/// the key exchange is classical only (owner amendment D5a: a default client
+/// may reach a server with no post-quantum hybrid, flagged), whatever else
+/// was negotiated; `cnsa-listed` when each
 /// is in Table I or II but some fall outside the profile (classical P-384
 /// alone, the CSA's CNSA 1.0 interim, or ML-KEM-1024 or ML-DSA-87 alone, which
 /// the profile refuses); `weak` when any is in neither table and the session
@@ -381,10 +384,13 @@ pub fn cnsa_assessment(report: &Json) -> Json {
     let in_default = text("keyExchangeGroup")
         .is_some_and(|g| isl_ontology::profiles::DEFAULT_GROUPS.contains(&g))
         && text("cipherSuite").is_some_and(|c| isl_ontology::profiles::DEFAULT_SUITES.contains(&c));
+    let quantum_safe = text("keyExchangeGroup").is_some_and(|g| g.contains("mlkem"));
     let verdict = if !complete {
         "no-session"
     } else if all_in {
         "national-security-profile"
+    } else if !quantum_safe {
+        "not-quantum-safe"
     } else if in_default {
         "cnsa-first-fallback"
     } else if all_listed {
@@ -393,6 +399,7 @@ pub fn cnsa_assessment(report: &Json) -> Json {
         "weak"
     };
     out.push(("verdict".into(), Json::str(verdict)));
+    out.push(("quantumSafe".into(), Json::Bool(complete && quantum_safe)));
     out.push(("gradedAgainstDefault".into(), Json::str("profile:default")));
     if complete {
         if let Some(group) = text("keyExchangeGroup") {
@@ -685,7 +692,13 @@ mod tests {
             "key:ecdsa-p384",
             192,
         ));
-        assert_eq!(verdict(&interim), "cnsa-listed");
+        // Classical-only key exchange is flagged first (D5a).
+        assert_eq!(verdict(&interim), "not-quantum-safe");
+        assert_eq!(
+            interim.get("quantumSafe").and_then(|v| v.as_bool()),
+            Some(false)
+        );
+        assert!(interim.to_string().contains("NOT QUANTUM-SAFE"));
         assert_eq!(findings(&interim), 1);
 
         // Lattice algorithms alone are listed but refused by the profile.
@@ -750,18 +763,26 @@ mod tests {
             "key:ecdsa-p256",
             128,
         ));
-        assert_ne!(verdict(&classical), "cnsa-first-fallback");
+        assert_eq!(verdict(&classical), "not-quantum-safe");
 
         // RSA with SHA-384 is listed only with a modulus of 3072 bits or more.
-        for (bits, want) in [(112, "weak"), (128, "cnsa-listed")] {
+        // The signature's own standing follows the modulus; the session is the
+        // default's fallback either way (an RSA signature is outside the
+        // profile), which the diagnostic lists as a classical acceptance.
+        for (bits, want) in [(112, "not-listed"), (128, "cnsa-1")] {
             let rsa = cnsa_assessment(&report(
                 "suite:tls-aes-256-gcm-sha384",
-                "group:secp384r1",
+                "group:secp384r1mlkem1024",
                 "sigscheme:rsa-pss-rsae-sha384",
                 "key:rsa",
                 bits,
             ));
-            assert_eq!(verdict(&rsa), want, "{bits}: {rsa}");
+            let status = rsa
+                .get("peerSignatureScheme")
+                .and_then(|s| s.get("status"))
+                .and_then(|s| s.as_str());
+            assert_eq!(status, Some(want), "{bits}: {rsa}");
+            assert_eq!(verdict(&rsa), "cnsa-first-fallback", "{bits}: {rsa}");
         }
 
         // A handshake that did not complete says so rather than guess.

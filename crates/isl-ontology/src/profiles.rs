@@ -66,7 +66,7 @@ pub const DEFAULT_SUITES: &[&str] = &[
     "suite:tls-aes-256-gcm-sha384",
     "suite:tls-chacha20-poly1305-sha256",
 ];
-/// `profile:default` groups: CNSA first, post-quantum fallback. The CNSA 2.0
+/// `profile:default` groups (a server's, and a client's first): CNSA first, post-quantum fallback. The CNSA 2.0
 /// hybrid first (the same first choice as `profile:cnsa-2`), then
 /// X25519MLKEM768, which browsers and other current stacks offer. Never a
 /// classical-only group and never a lattice group alone.
@@ -89,6 +89,12 @@ pub const DEFAULT_SIGSCHEMES: &[&str] = &[
     "sigscheme:rsa-pkcs1-sha384",
     "sigscheme:rsa-pkcs1-sha512",
 ];
+
+/// Groups a `profile:default` *client* appends after `DEFAULT_GROUPS` (owner
+/// amendment D5a): classical-only key exchange as a flagged last resort, when
+/// the server offers no post-quantum hybrid. Servers do not offer them.
+pub const DEFAULT_CLIENT_FALLBACK_GROUPS: &[&str] =
+    &["group:secp384r1", "group:x25519", "group:secp256r1"];
 
 /// `profile:compat` suites: what `profile:default` was before D5.
 pub const COMPAT_SUITES: &[&str] = &[
@@ -228,7 +234,7 @@ pub static PROFILES: &[Profile] = &[
     Profile {
         id: "profile:default",
         name: "Default (CNSA first, post-quantum fallback)",
-        summary: "What you get when nothing is chosen: SecP384r1MLKEM1024 first, X25519MLKEM768 as the fallback, AES-256-GCM first, never classical-only key exchange. Not the exclusive national-security profile.",
+        summary: "What you get when nothing is chosen: SecP384r1MLKEM1024 first, X25519MLKEM768 as the fallback, AES-256-GCM first. A server never accepts classical-only key exchange; a client may fall back to it as a flagged last resort. Not the exclusive national-security profile.",
         status: NEEDS_UNAPPROVED,
         status_reason: NEEDS_UNAPPROVED_REASON,
         suites: DEFAULT_SUITES,
@@ -238,8 +244,8 @@ pub static PROFILES: &[Profile] = &[
         fips_gate: false,
         post_quantum_required: true,
         min_rsa_bits: 2048,
-        rationale: "Owner decision D5 (2026-12-03), following NSA CSA PP-26-4956: prefer the CNSA 2.0 hybrid (ML-KEM-1024 with P-384, RFC 10024) and accept another post-quantum hybrid, X25519MLKEM768, which current browsers offer, so internet interoperability stays. Key establishment is never classical-only. Our own keys default to ECDSA P-384. Classical peer signatures (ECDSA P-256, Ed25519, RSA) are still verified because the public web PKI is classical; each one accepted shows in the session report under classicalAcceptances.",
-        notes: "A session that lands on X25519MLKEM768, or accepts a classical peer signature, did not reach CNSA 2.0; the SessionReport's cnsa member says what was negotiated, why, and recommends the CNSA option. A peer offering only classical groups is refused. Opt back to the previous behaviour, explicitly, with profile:compat. profile:cnsa-2 is the exclusive profile (CSA action 5).",
+        rationale: "Owner decision D5 (2026-12-03), following NSA CSA PP-26-4956: prefer the CNSA 2.0 hybrid (ML-KEM-1024 with P-384, RFC 10024) and accept another post-quantum hybrid, X25519MLKEM768, which current browsers offer, so internet interoperability stays. Our own keys default to ECDSA P-384. Key establishment is never classical-only in a server; a client may fall back to it, flagged (D5a). Classical peer signatures (ECDSA P-256, Ed25519, RSA) are still verified because the public web PKI is classical; each one accepted shows in the session report under classicalAcceptances.",
+        notes: "A session that lands on X25519MLKEM768, or accepts a classical peer signature, did not reach CNSA 2.0; the SessionReport's cnsaDiagnostic member says what was negotiated, why, and recommends the CNSA option. Owner amendment D5a: a client (not a server) also appends P-384, X25519 and P-256 (DEFAULT_CLIENT_FALLBACK_GROUPS), so it can reach a server with no post-quantum hybrid; such a session is reported NOT QUANTUM-SAFE. A server under this profile offers the hybrids only and refuses a classical-only client. TLS 1.2 is not implemented, so there is no TLS 1.2 last resort. Opt back to the previous behaviour, explicitly, with profile:compat. profile:cnsa-2 is the exclusive profile (CSA action 5).",
     },
     Profile {
         id: "profile:compat",

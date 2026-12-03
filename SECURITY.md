@@ -117,8 +117,13 @@ migration.
 `profile:default` follows the NSA's CNSA 2.0 recommendations without being the
 exclusive national-security profile (owner decision D5, 2026-12-03). It offers
 SecP384r1MLKEM1024 first and X25519MLKEM768 second, and TLS_AES_256_GCM_SHA384
-first, then ChaCha20-Poly1305. It offers no classical-only group and no
-AES-128, so a peer that offers only those is refused. Our own keys default to
+first, then ChaCha20-Poly1305. It offers no AES-128, and a server under it
+offers no classical-only group, so a client that offers only those is refused.
+A client appends P-384, X25519 and P-256 after the hybrids as a last resort
+(owner amendment D5a), so it still reaches a server that offers no
+post-quantum hybrid; that session is reported as not quantum-safe
+(`quantumSafe: false`) with a recommendation. TLS 1.2 is not implemented, so
+there is no TLS 1.2 last resort. Our own keys default to
 ECDSA P-384. It still verifies classical peer signatures (ECDSA P-256,
 Ed25519, RSA), because the public web PKI is classical and signatures are not
 open to harvest-now-decrypt-later; each one accepted, and each session that

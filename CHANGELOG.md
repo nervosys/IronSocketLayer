@@ -8,9 +8,14 @@ versions may change the API.
 - **Breaking: `profile:default` is now CNSA first, post-quantum fallback**
   (owner decision D5, 2026-12-03; NSA CSA PP-26-4956). What changed when you
   choose no profile:
-  - Key exchange: SecP384r1MLKEM1024 first, X25519MLKEM768 second. X25519,
-    P-384 and P-256 alone are gone: a peer offering only classical groups is
-    refused (it used to be accepted and reported as not post-quantum).
+  - Key exchange: SecP384r1MLKEM1024 first, X25519MLKEM768 second. A server
+    under the default no longer accepts X25519, P-384 or P-256 alone: a client
+    offering only those is refused. A client (owner amendment D5a) appends
+    P-384, X25519 and P-256 after the hybrids as a last resort, so it still
+    reaches a server with no post-quantum hybrid; the session report says
+    `quantumSafe: false` and recommends SecP384r1MLKEM1024, and `isl probe`
+    grades it `not-quantum-safe`. TLS 1.2 is not implemented, so there is no
+    TLS 1.2 last resort.
   - Suites: TLS_AES_256_GCM_SHA384 first, TLS_CHACHA20_POLY1305_SHA256
     second. TLS_AES_128_GCM_SHA256 is gone: a peer that offers only it is
     refused.

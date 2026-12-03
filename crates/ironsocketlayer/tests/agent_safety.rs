@@ -20,15 +20,14 @@ const NAME: &str = "server.test";
 
 /// REQ-CONN-013: a client that requires post-quantum key exchange fails the
 /// handshake, before it sends its Finished or any data, when the server
-/// negotiates a classical group; with a hybrid group it connects. The client
-/// is the explicit compatibility profile, which offers classical groups: the
-/// default refuses a classical-only server outright (tests/cnsa_default.rs),
-/// before there is a negotiated group to check the requirement against.
+/// negotiates a classical group; with a hybrid group it connects. The default
+/// client may fall back to a classical group (owner amendment D5a), which is
+/// exactly when the requirement matters.
 #[test]
 fn a_client_requirement_fails_the_handshake_before_any_data() {
     let pki = Pki::new(KeyKind::EcdsaP256, NAME);
     let cc = Arc::new(
-        pki.client_config(Profile::Compat)
+        pki.client_config(Profile::Default)
             .require(&[Property::PostQuantumKeyExchange]),
     );
     let mut classical = pki.server_config(Profile::Default);
@@ -47,6 +46,10 @@ fn a_client_requirement_fails_the_handshake_before_any_data() {
     classical.common.groups = vec![NamedGroup::X25519];
     let mut c = Connection::client(cc.clone(), NAME).unwrap();
     let mut s = Connection::server(Arc::new(classical)).unwrap();
+    // The client has no X25519 share in its first flight, so the server
+    // answers with a HelloRetryRequest first; the failure comes after it.
+    s.read_tls(&c.take_tls()).unwrap();
+    c.read_tls(&s.take_tls()).unwrap();
     s.read_tls(&c.take_tls()).unwrap();
     assert!(c.read_tls(&s.take_tls()).is_err());
     assert_ne!(c.state(), HandshakeState::Connected);

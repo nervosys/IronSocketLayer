@@ -72,7 +72,7 @@ pins the peer's public key instead, which is stricter and easier to provision.
 | Revocation | **CRLs** (RFC 5280 §5), checked along the whole path on both sides from a caller-filled `CrlStore`, with `require_crl` to demand coverage, and `x509::crl::build` so a private CA can revoke an agent. OCSP stapling (RFC 6066, RFC 6960): client policy `Off`, `IfStapled` (default) or `RequireStaple`; staples must be signed by the issuer or its certified delegate and be current; a revoked certificate is always fatal. Servers staple a supplied response, and `x509::ocsp::build_response` mints one for a private CA. |
 | Constrained links | `record_size_limit` (RFC 8449) in both directions |
 | Privacy | **Encrypted Client Hello** (RFC 9849, HPKE per RFC 9180), client and server, over TCP and QUIC, including HelloRetryRequest and `retry_configs`. Configured ECH is used or the connection fails; the real name is never sent in the clear as a fallback. `isl probe --ech` fetches the host's configuration over DNS-over-HTTPS. Without a configuration, clients (both engines) send ECH GREASE by default, so the connections that do use ECH do not stand out; under the exclusive CNSA profiles GREASE is off, because it would put HPKE over X25519 on the wire. |
-| Profiles | `default` (CNSA first, post-quantum fallback: SecP384r1MLKEM1024 then X25519MLKEM768, AES-256-GCM then ChaCha20-Poly1305, never classical-only key exchange, no AES-128; see [Defaults](#defaults)), `compat` (the pre-0.9 default, explicit opt-in: classical fallback and AES-128 kept), `post-quantum`, `post-quantum-hybrid`, `fips-140-3`, `cnsa-1`, `cnsa-2` (the exclusive national-security profile: SecP384r1MLKEM1024, AES-256-GCM-SHA384, ECDSA P-384; never a lattice algorithm alone), `dal-a` |
+| Profiles | `default` (CNSA first, post-quantum fallback: SecP384r1MLKEM1024 then X25519MLKEM768, AES-256-GCM then ChaCha20-Poly1305, no AES-128; a server never accepts classical-only key exchange, a client may fall back to it, flagged not quantum-safe; see [Defaults](#defaults)), `compat` (the pre-0.9 default, explicit opt-in: classical fallback and AES-128 kept), `post-quantum`, `post-quantum-hybrid`, `fips-140-3`, `cnsa-1`, `cnsa-2` (the exclusive national-security profile: SecP384r1MLKEM1024, AES-256-GCM-SHA384, ECDSA P-384; never a lattice algorithm alone), `dal-a` |
 | Crypto inventory | `isl inventory --json` (MCP `crypto_inventory`): every negotiable algorithm with its FIPS, post-quantum and CNSA standing and where it is offered; `isl probe <host>...` flags each endpoint's negotiated algorithms against the CNSA tables and `profile:cnsa-2` (see [SECURITY.md](SECURITY.md)) |
 | Targets | `std`; `no_std + alloc` (builds for `thumbv7em-none-eabihf`); a separate fixed-capacity TLS 1.3 engine, `fixed::Connection`, over caller-owned storage with no allocation after initialization (host-tested; see [READINESS.md](docs/READINESS.md)) |
 
@@ -259,7 +259,7 @@ not a validation: IronCrypto is not CMVP validated.
 | | Default (CNSA first) | `compat` (the pre-0.9 default) | `cnsa-2` (exclusive) |
 |---|---|---|---|
 | Key exchange | SecP384r1MLKEM1024, then X25519MLKEM768 | X25519MLKEM768, X25519, P-384, P-256 | SecP384r1MLKEM1024 |
-| Classical-only groups | none: a peer offering only X25519 or P-384 is refused | yes | none |
+| Classical-only groups | server: none, a client offering only X25519 or P-384 is refused. Client: P-384, X25519, P-256 after the hybrids as a last resort, reported not quantum-safe | yes, both roles | none |
 | Suites | TLS_AES_256_GCM_SHA384, then TLS_CHACHA20_POLY1305_SHA256 | AES-256-GCM, ChaCha20-Poly1305, AES-128-GCM | TLS_AES_256_GCM_SHA384 |
 | Our own signatures and keys | ECDSA P-384 (ML-DSA-87 offered second) | ECDSA P-256 first | ECDSA P-384 |
 | Peer signatures accepted | ECDSA P-384, ML-DSA, and the classical web-PKI ones (ECDSA P-256, Ed25519, RSA 2048 and up), each reported | all of those | ECDSA P-384 only |
@@ -267,7 +267,11 @@ not a validation: IronCrypto is not CMVP validated.
 | Key shares sent | two (both hybrids), no extra round trip for a fallback peer | two | one |
 
 - A session that lands on X25519MLKEM768, ChaCha20-Poly1305 or a classical peer
-  signature did not reach CNSA 2.0. The session report's `cnsaDiagnostic`
+  signature did not reach CNSA 2.0. A default client that connects with a
+  classical-only group (to a server offering no post-quantum hybrid, such as
+  many public sites today) is reported as **not quantum-safe**
+  (`quantumSafe: false`), and `isl probe` grades it `not-quantum-safe`. TLS 1.2
+  is not implemented, so a TLS 1.2-only server is not reachable at all. The session report's `cnsaDiagnostic`
   member says what was negotiated, why, which classical signatures were
   accepted (`classicalAcceptances`), and what the peer can do, for example "the
   peer can enable SecP384r1MLKEM1024 (RFC 10024), as IronSocketLayer does". The

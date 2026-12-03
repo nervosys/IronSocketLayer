@@ -112,6 +112,9 @@ pub const HYBRID_GROUP: &str = "group:secp384r1mlkem1024";
 pub struct Diagnostic {
     /// Every element checked was a CNSA 2.0 one.
     pub reached: bool,
+    /// The key exchange is post-quantum (a hybrid). False for a classical-only
+    /// group: the session is NOT QUANTUM-SAFE (owner amendment D5a).
+    pub quantum_safe: bool,
     /// Why not, one sentence each; empty when `reached`.
     pub reasons: Vec<String>,
     /// The classical peer signature schemes and keys that were accepted.
@@ -151,7 +154,7 @@ pub fn diagnose(
         let how = if group.contains("mlkem") {
             "a post-quantum hybrid, but not the CNSA 2.0 one"
         } else {
-            "classical only, with no post-quantum protection"
+            "classical only: NOT QUANTUM-SAFE, recorded traffic can be decrypted once a quantum computer exists"
         };
         reasons.push(format!(
             "key exchange is {group}: {how}; the peer did not offer or select SecP384r1MLKEM1024, the CNSA 2.0 hybrid that profile:default offers first"
@@ -196,6 +199,7 @@ pub fn diagnose(
     }
     Diagnostic {
         reached: reasons.is_empty(),
+        quantum_safe: group.contains("mlkem"),
         reasons,
         classical_acceptances: classical,
         recommendations: recs,
