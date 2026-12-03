@@ -149,12 +149,16 @@ fn early_attempt(
     (c, s)
 }
 
-fn early_configs(pki: &Pki) -> (ClientConfig, ServerConfig) {
-    let mut cc = pki.client_config(Profile::Default);
+fn early_configs_for(pki: &Pki, profile: Profile) -> (ClientConfig, ServerConfig) {
+    let mut cc = pki.client_config(profile);
     cc.early_data = true;
-    let mut sc = pki.server_config(Profile::Default);
+    let mut sc = pki.server_config(profile);
     sc.early_data = Some(EarlyDataPolicy::new(16_384));
     (cc, sc)
+}
+
+fn early_configs(pki: &Pki) -> (ClientConfig, ServerConfig) {
+    early_configs_for(pki, Profile::Default)
 }
 
 /// Move every pending QUIC flight from one side to the other.
@@ -635,10 +639,10 @@ fn an_external_psk_without_a_suite_for_its_hash_is_passed_over() {
     let pki = Pki::new(KeyKind::EcdsaP256, NAME);
     let key = [7u8; 48];
     let psk = || ExternalPsk::new(b"k384", &key, HashAlg::Sha384).unwrap();
-    let mut cc = pki.client_config(Profile::Default);
+    let mut cc = pki.client_config(Profile::Compat);
     cc.external_psk = Some(psk());
     let cc = Arc::new(cc);
-    let mut sc = pki.server_config(Profile::Default);
+    let mut sc = pki.server_config(Profile::Compat);
     sc.external_psks = vec![psk()];
     // Client and server share this process and one key: exactly what the
     // Selfie guard refuses (REQ-EPSK-005), so it is off for this loopback.
@@ -736,8 +740,8 @@ fn a_ticket_from_the_future_is_not_accepted() {
 #[test]
 fn a_ticket_resumes_only_under_its_own_hash() {
     let pki = Pki::new(KeyKind::EcdsaP256, NAME);
-    let cc = Arc::new(pki.client_config(Profile::Default));
-    let mut issuing = pki.server_config(Profile::Default);
+    let cc = Arc::new(pki.client_config(Profile::Compat));
+    let mut issuing = pki.server_config(Profile::Compat);
     issuing.common.suites = vec![CipherSuite::TlsAes256GcmSha384];
     let issuing = Arc::new(issuing);
     get_ticket(&cc, &issuing, NAME);
@@ -745,7 +749,7 @@ fn a_ticket_resumes_only_under_its_own_hash() {
         held_ticket(&cc, NAME).suite,
         CipherSuite::TlsAes256GcmSha384
     );
-    let mut later = pki.server_config(Profile::Default);
+    let mut later = pki.server_config(Profile::Compat);
     later.common.suites = vec![CipherSuite::TlsAes128GcmSha256];
     later.tickets = issuing.tickets.clone();
     let (c, s) = connect(cc, Arc::new(later), NAME).unwrap();
@@ -835,7 +839,7 @@ fn a_ticket_issued_without_early_data_admits_none() {
 #[test]
 fn early_data_needs_the_tickets_suite() {
     let pki = Pki::new(KeyKind::EcdsaP256, NAME);
-    let (cc, sc) = early_configs(&pki);
+    let (cc, sc) = early_configs_for(&pki, Profile::Compat);
     let cc = Arc::new(cc);
     let mut issuing = sc.clone();
     issuing.common.suites = vec![CipherSuite::TlsAes128GcmSha256];

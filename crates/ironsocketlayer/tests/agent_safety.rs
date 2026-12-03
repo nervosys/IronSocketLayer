@@ -20,12 +20,15 @@ const NAME: &str = "server.test";
 
 /// REQ-CONN-013: a client that requires post-quantum key exchange fails the
 /// handshake, before it sends its Finished or any data, when the server
-/// negotiates a classical group; with a hybrid group it connects.
+/// negotiates a classical group; with a hybrid group it connects. The client
+/// is the explicit compatibility profile, which offers classical groups: the
+/// default refuses a classical-only server outright (tests/cnsa_default.rs),
+/// before there is a negotiated group to check the requirement against.
 #[test]
 fn a_client_requirement_fails_the_handshake_before_any_data() {
     let pki = Pki::new(KeyKind::EcdsaP256, NAME);
     let cc = Arc::new(
-        pki.client_config(Profile::Default)
+        pki.client_config(Profile::Compat)
             .require(&[Property::PostQuantumKeyExchange]),
     );
     let mut classical = pki.server_config(Profile::Default);
@@ -129,12 +132,20 @@ fn strict_hybrid_falls_back_only_to_another_hybrid_and_prefers_category_five() {
         assert_eq!(report.group, Some(NamedGroup::X25519MlKem768));
     }
 
-    // The default client puts X25519 in its list and first flight; a strict
-    // server still chooses the hybrid.
+    // The compatibility client puts X25519 in its list and first flight; a
+    // strict server still chooses the hybrid.
+    let compat_client = Arc::new(pki.client_config(Profile::Compat));
+    let (client, server) = connect(compat_client, strict_server.clone(), NAME).unwrap();
+    for report in [client.report(), server.report()] {
+        assert_eq!(report.group, Some(NamedGroup::X25519MlKem768));
+    }
+    // The default client leads with the category-5 hybrid and sends a share
+    // for it, so the strict server takes it without a retry.
     let default_client = Arc::new(pki.client_config(Profile::Default));
     let (client, server) = connect(default_client, strict_server.clone(), NAME).unwrap();
     for report in [client.report(), server.report()] {
-        assert_eq!(report.group, Some(NamedGroup::X25519MlKem768));
+        assert_eq!(report.group, Some(NamedGroup::SecP384r1MlKem1024));
+        assert!(!report.hello_retry);
     }
 
     // A client with one X25519MLKEM768 share that also supports the
@@ -727,7 +738,7 @@ fn channel_binding_is_shared_unique_and_late() {
     // The fixed engine against the owned one.
     let mut fc = pki.client_config(Profile::Default);
     fc.tickets = None;
-    fc.common.groups = vec![NamedGroup::X25519];
+    fc.common.groups = vec![NamedGroup::X25519MlKem768];
     fc.ech_grease = false;
     let mut b = Buffers::new();
     let mut rng = ic_drbg::Rng::from_os().unwrap();

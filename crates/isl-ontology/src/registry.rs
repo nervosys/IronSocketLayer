@@ -518,7 +518,7 @@ pub static REGISTRY: &[Entry] = &[
         standards: &["RFC 10024", "FIPS 203", "SP 800-56A", "SP 800-56Cr2"],
         constraints: &[HYBRID_ORDER, VALIDATE_SHARE, KEM_ENCAPS_CHECK, ONE_SHOT_EPHEMERAL],
         edges: &[built("ic:ecdh-p384"), built("ic:ml-kem-1024"), pairs("group:secp384r1")],
-        notes: "Client share: P-384 point (97) || ML-KEM ek (1568). Server share: P-384 point (97) || ciphertext (1568). Secret: ECDH secret || ML-KEM secret. ML-KEM-1024 is in CNSA 2.0 (NSA CSA PP-26-4956 Table I) and P-384 ECDH in CNSA 1.0 (Table II). The only group of profile:cnsa-2, the national-security profile; profile:post-quantum-hybrid offers it first. Not offered by profile:default or profile:post-quantum: the shares are large.",
+        notes: "Client share: P-384 point (97) || ML-KEM ek (1568). Server share: P-384 point (97) || ciphertext (1568). Secret: ECDH secret || ML-KEM secret. ML-KEM-1024 is in CNSA 2.0 (NSA CSA PP-26-4956 Table I) and P-384 ECDH in CNSA 1.0 (Table II). The only group of profile:cnsa-2, the national-security profile, and the first choice of profile:default (with X25519MLKEM768 as the fallback) and profile:post-quantum-hybrid. Not offered by profile:post-quantum or profile:compat: the shares are large.",
         ..Entry::BASE
     },
     // --- signature schemes ----------------------------------------------------

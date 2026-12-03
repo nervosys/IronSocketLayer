@@ -1197,7 +1197,9 @@ fn the_client_refuses_non_conforming_retries() {
         CipherSuite::TlsChaCha20Poly1305Sha256,
     ]
     .into_iter()
-    .find(|x| Some(*x) != hrr.suite)
+    // One the client offered, so the refusal is for the change, not for a
+    // suite it never offered (the default no longer offers AES-128).
+    .find(|x| Some(*x) != hrr.suite && cc.common.suites.contains(x))
     .unwrap();
     sh.suite = Some(other);
     refused(answer(&mut c, &sh), "suite changed after HelloRetryRequest");

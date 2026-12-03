@@ -20,6 +20,10 @@
 //! that. `profile:cnsa-2` (the national-security profile) is what a session
 //! is flagged against: [`in_profile`].
 
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
 use crate::profiles;
 
 /// The CSA's citation, for reports.
@@ -95,6 +99,107 @@ pub fn in_profile(id: &str) -> bool {
         || profiles::CNSA2_GROUPS.contains(&id)
         || profiles::CNSA2_SIGSCHEMES.contains(&id)
         || id == "key:ecdsa-p384"
+}
+
+/// The group of the CNSA 2.0 hybrid, the first choice of `profile:default`
+/// and the only group of `profile:cnsa-2`.
+pub const HYBRID_GROUP: &str = "group:secp384r1mlkem1024";
+
+/// Where one session stands against CNSA 2.0: [`diagnose`]'s answer. Text for
+/// a report or a log, never an input to a protocol message (owner decision
+/// D6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    /// Every element checked was a CNSA 2.0 one.
+    pub reached: bool,
+    /// Why not, one sentence each; empty when `reached`.
+    pub reasons: Vec<String>,
+    /// The classical peer signature schemes and keys that were accepted.
+    pub classical_acceptances: Vec<String>,
+    /// What the peer can do, one sentence each.
+    pub recommendations: Vec<String>,
+}
+
+/// Whether a signature scheme or key id is classical (not lattice) and not
+/// the ECDSA P-384 the profile allows.
+fn classical_outside_profile(id: &str) -> bool {
+    id.starts_with("sigscheme:ecdsa") && id != "sigscheme:ecdsa-secp384r1-sha384"
+        || id.starts_with("sigscheme:ed")
+        || id.starts_with("sigscheme:rsa")
+        || matches!(
+            id,
+            "key:ecdsa-p256" | "key:ecdsa-p521" | "key:ed25519" | "key:ed448" | "key:rsa"
+        )
+}
+
+/// Diagnose a session under `profile:default` (or any other session you want
+/// held to the CNSA-first choice): what was negotiated, why CNSA 2.0 was not
+/// reached, which classical peer signatures were accepted, and what the peer
+/// can do about it. `group` is the negotiated key-exchange group; the others
+/// are what the session reports, `None` when not known. The peer's chain
+/// above its leaf key is not judged here.
+pub fn diagnose(
+    group: &str,
+    suite: Option<&str>,
+    peer_scheme: Option<&str>,
+    peer_key: Option<&str>,
+) -> Diagnostic {
+    let mut reasons = Vec::new();
+    let mut classical: Vec<String> = Vec::new();
+    let mut recs = Vec::new();
+    if group != HYBRID_GROUP {
+        let how = if group.contains("mlkem") {
+            "a post-quantum hybrid, but not the CNSA 2.0 one"
+        } else {
+            "classical only, with no post-quantum protection"
+        };
+        reasons.push(format!(
+            "key exchange is {group}: {how}; the peer did not offer or select SecP384r1MLKEM1024, the CNSA 2.0 hybrid that profile:default offers first"
+        ));
+        recs.push(
+            "the peer can enable SecP384r1MLKEM1024 (RFC 10024), as IronSocketLayer does; IronSocketLayer, rustls with IronCrypto's ic-rustls provider, or OpenSSL 3.5 and later provide it"
+                .to_string(),
+        );
+    }
+    if let Some(suite) = suite.filter(|s| *s != "suite:tls-aes-256-gcm-sha384") {
+        reasons.push(format!(
+            "cipher suite is {suite}, not TLS_AES_256_GCM_SHA384, the CNSA 2.0 choice"
+        ));
+        recs.push("the peer can prefer TLS_AES_256_GCM_SHA384".to_string());
+    }
+    for (what, id) in [
+        ("handshake signature", peer_scheme),
+        ("certificate key", peer_key),
+    ] {
+        let Some(id) = id else { continue };
+        if matches!(
+            id,
+            "sigscheme:ecdsa-secp384r1-sha384"
+                | "sigscheme:mldsa87"
+                | "key:ecdsa-p384"
+                | "key:ml-dsa-87"
+        ) {
+            continue;
+        }
+        if classical_outside_profile(id) {
+            classical.push(id.to_string());
+        }
+        reasons.push(format!(
+            "the peer's {what} is {id}, not ECDSA P-384 or ML-DSA-87"
+        ));
+    }
+    if !classical.is_empty() {
+        recs.push(
+            "the peer can use an ECDSA P-384 certificate chain, as IronSocketLayer does for its own keys; signatures are not open to harvest-now-decrypt-later, so a classical one is accepted for interoperability and listed here"
+                .to_string(),
+        );
+    }
+    Diagnostic {
+        reached: reasons.is_empty(),
+        reasons,
+        classical_acceptances: classical,
+        recommendations: recs,
+    }
 }
 
 #[cfg(test)]

@@ -49,7 +49,8 @@ fn a_shared_key_authenticates_both_ends_without_certificates() {
         );
         assert!(r.has(Property::ForwardSecrecy));
         assert!(r.has(Property::PostQuantumKeyExchange));
-        assert_eq!(r.group, Some(NamedGroup::X25519MlKem768));
+        // The default's first choice: the CNSA hybrid.
+        assert_eq!(r.group, Some(NamedGroup::SecP384r1MlKem1024));
         assert_eq!(r.verification, "verification:external-psk");
         assert!(!r.resumed);
     }

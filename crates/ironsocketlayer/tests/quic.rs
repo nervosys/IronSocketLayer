@@ -59,7 +59,7 @@ fn key(side: &Side, level: Level, write: bool) -> &KeyInstall {
 fn quic_v1_and_v2_handshakes_complete_and_keys_pair_up() {
     let pki = Pki::new(KeyKind::EcdsaP256, "server.test");
     for version in [Version::V1, Version::V2] {
-        let (c, s) = handshake(version, &pki, Profile::Default);
+        let (c, s) = handshake(version, &pki, Profile::Compat);
         assert_eq!(
             c.conn.state(),
             HandshakeState::Connected,
@@ -246,9 +246,9 @@ fn packet_keys_report_the_rfc_9001_usage_limits() {
         (CipherSuite::TlsAes256GcmSha384, 1 << 23, 1 << 52),
         (CipherSuite::TlsChaCha20Poly1305Sha256, 1 << 62, 1 << 36),
     ] {
-        let mut cc = pki.client_config(Profile::Default).with_alpn(&[b"h3"]);
+        let mut cc = pki.client_config(Profile::Compat).with_alpn(&[b"h3"]);
         cc.common.suites = vec![suite];
-        let sc = pki.server_config(Profile::Default).with_alpn(&[b"h3"]);
+        let sc = pki.server_config(Profile::Compat).with_alpn(&[b"h3"]);
         let mut c = Side {
             conn: QuicConnection::client(Arc::new(cc), "server.test", b"\x01\x02p", Version::V1)
                 .unwrap(),

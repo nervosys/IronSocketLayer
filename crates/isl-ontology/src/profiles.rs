@@ -60,21 +60,51 @@ pub struct Profile {
     pub notes: &'static str,
 }
 
-/// `profile:default` suites: AES-256 first, AES-128 kept.
+/// `profile:default` suites: AES-256-GCM first, ChaCha20-Poly1305 second,
+/// no AES-128 (owner decision D5, 2026-12-03).
 pub const DEFAULT_SUITES: &[&str] = &[
+    "suite:tls-aes-256-gcm-sha384",
+    "suite:tls-chacha20-poly1305-sha256",
+];
+/// `profile:default` groups: CNSA first, post-quantum fallback. The CNSA 2.0
+/// hybrid first (the same first choice as `profile:cnsa-2`), then
+/// X25519MLKEM768, which browsers and other current stacks offer. Never a
+/// classical-only group and never a lattice group alone.
+pub const DEFAULT_GROUPS: &[&str] = &["group:secp384r1mlkem1024", "group:x25519mlkem768"];
+/// `profile:default` signature schemes. Ours first: ECDSA P-384 (owner
+/// decision D3) and ML-DSA-87. What follows is accepted from a peer only,
+/// because the public web PKI is still classical; each acceptance is named in
+/// the session report (`classicalAcceptances`).
+pub const DEFAULT_SIGSCHEMES: &[&str] = &[
+    "sigscheme:ecdsa-secp384r1-sha384",
+    "sigscheme:mldsa87",
+    "sigscheme:mldsa65",
+    "sigscheme:ecdsa-secp256r1-sha256",
+    "sigscheme:ed25519",
+    "sigscheme:ecdsa-secp521r1-sha512",
+    "sigscheme:rsa-pss-rsae-sha256",
+    "sigscheme:rsa-pss-rsae-sha384",
+    "sigscheme:rsa-pss-rsae-sha512",
+    "sigscheme:rsa-pkcs1-sha256",
+    "sigscheme:rsa-pkcs1-sha384",
+    "sigscheme:rsa-pkcs1-sha512",
+];
+
+/// `profile:compat` suites: what `profile:default` was before D5.
+pub const COMPAT_SUITES: &[&str] = &[
     "suite:tls-aes-256-gcm-sha384",
     "suite:tls-chacha20-poly1305-sha256",
     "suite:tls-aes-128-gcm-sha256",
 ];
-/// `profile:default` groups: the hybrid first, classical fallback kept.
-pub const DEFAULT_GROUPS: &[&str] = &[
+/// `profile:compat` groups: the hybrid first, classical fallback kept.
+pub const COMPAT_GROUPS: &[&str] = &[
     "group:x25519mlkem768",
     "group:x25519",
     "group:secp384r1",
     "group:secp256r1",
 ];
-/// Every implemented signature scheme, classical first.
-pub const DEFAULT_SIGSCHEMES: &[&str] = &[
+/// `profile:compat` signature schemes, classical first.
+pub const COMPAT_SIGSCHEMES: &[&str] = &[
     "sigscheme:ecdsa-secp256r1-sha256",
     "sigscheme:ed25519",
     "sigscheme:ecdsa-secp384r1-sha384",
@@ -197,8 +227,8 @@ const NEEDS_UNAPPROVED_REASON: &str = if cfg!(ic_approved_only) {
 pub static PROFILES: &[Profile] = &[
     Profile {
         id: "profile:default",
-        name: "Default",
-        summary: "General-purpose Internet interoperability with hybrid post-quantum key exchange preferred; not for National Security Systems.",
+        name: "Default (CNSA first, post-quantum fallback)",
+        summary: "What you get when nothing is chosen: SecP384r1MLKEM1024 first, X25519MLKEM768 as the fallback, AES-256-GCM first, never classical-only key exchange. Not the exclusive national-security profile.",
         status: NEEDS_UNAPPROVED,
         status_reason: NEEDS_UNAPPROVED_REASON,
         suites: DEFAULT_SUITES,
@@ -206,10 +236,26 @@ pub static PROFILES: &[Profile] = &[
         sigschemes: DEFAULT_SIGSCHEMES,
         mutual_auth_required: false,
         fips_gate: false,
+        post_quantum_required: true,
+        min_rsa_bits: 2048,
+        rationale: "Owner decision D5 (2026-12-03), following NSA CSA PP-26-4956: prefer the CNSA 2.0 hybrid (ML-KEM-1024 with P-384, RFC 10024) and accept another post-quantum hybrid, X25519MLKEM768, which current browsers offer, so internet interoperability stays. Key establishment is never classical-only. Our own keys default to ECDSA P-384. Classical peer signatures (ECDSA P-256, Ed25519, RSA) are still verified because the public web PKI is classical; each one accepted shows in the session report under classicalAcceptances.",
+        notes: "A session that lands on X25519MLKEM768, or accepts a classical peer signature, did not reach CNSA 2.0; the SessionReport's cnsa member says what was negotiated, why, and recommends the CNSA option. A peer offering only classical groups is refused. Opt back to the previous behaviour, explicitly, with profile:compat. profile:cnsa-2 is the exclusive profile (CSA action 5).",
+    },
+    Profile {
+        id: "profile:compat",
+        name: "Compatibility (classical fallback)",
+        summary: "The pre-0.9 default: X25519MLKEM768 first with classical groups kept, AES-128 offered. Explicit opt-in; it can end a session with no post-quantum protection.",
+        status: NEEDS_UNAPPROVED,
+        status_reason: NEEDS_UNAPPROVED_REASON,
+        suites: COMPAT_SUITES,
+        groups: COMPAT_GROUPS,
+        sigschemes: COMPAT_SIGSCHEMES,
+        mutual_auth_required: false,
+        fips_gate: false,
         post_quantum_required: false,
         min_rsa_bits: 2048,
-        rationale: "X25519MLKEM768 first protects against harvest-now-decrypt-later where the peer supports it; classical groups remain so every TLS 1.3 server still connects. AES-256 is offered first and AES-128 kept, which costs no interoperability.",
-        notes: "A peer that picks a classical group is accepted; the SessionReport records that the session is not post-quantum. Classical fallback is why this is not the national-security profile: a National Security System uses profile:cnsa-2, which is exclusive.",
+        rationale: "For a peer that offers no post-quantum hybrid: X25519MLKEM768 first protects against harvest-now-decrypt-later where the peer supports it; classical groups remain so every TLS 1.3 server still connects.",
+        notes: "A peer that picks a classical group is accepted; the SessionReport records that the session is not post-quantum. Choosing this profile is the opt-out from the CNSA-first default and it is a downgrade: do not select it to get around a refusal without asking the user.",
     },
     Profile {
         id: "profile:post-quantum",

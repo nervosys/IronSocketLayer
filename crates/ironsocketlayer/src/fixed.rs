@@ -2414,7 +2414,7 @@ mod finished_tests {
     }
 
     fn buffers() -> [Vec<u8>; 8] {
-        [16645, 32768, 65536, 32768, 32768, 3234, 1665, 32768].map(|n| vec![0u8; n])
+        [16645, 32768, 65536, 32768, 32768, 5648, 2881, 32768].map(|n| vec![0u8; n])
     }
 
     fn storage(b: &mut [Vec<u8>; 8]) -> Storage<'_> {
@@ -2618,7 +2618,7 @@ mod tests {
     struct Buffers([Vec<u8>; 8]);
     impl Buffers {
         fn new() -> Self {
-            Self([16645, 32768, 65536, 32768, 32768, 3234, 1665, 32768].map(|n| vec![0; n]))
+            Self([16645, 32768, 65536, 32768, 32768, 5648, 2881, 32768].map(|n| vec![0; n]))
         }
         fn storage(&mut self) -> Storage<'_> {
             let [record, handshake, outgoing, application, certificates, private_key, public_key, scratch] =

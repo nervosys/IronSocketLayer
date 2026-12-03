@@ -19,14 +19,14 @@ use ironsocketlayer::report::{HandshakeState, Property};
 use ironsocketlayer::{Connection, ErrorKind};
 
 #[test]
-fn default_profile_negotiates_hybrid_post_quantum() {
+fn default_profile_negotiates_the_cnsa_hybrid() {
     let pki = Pki::new(KeyKind::EcdsaP256, "server.test");
     let client = Arc::new(pki.client_config(Profile::Default));
     let server = Arc::new(pki.server_config(Profile::Default));
     let (mut c, mut s) = connect(client, server, "server.test").unwrap();
     let r = c.report();
     assert_eq!(r.state, Some(HandshakeState::Connected));
-    assert_eq!(r.group, Some(NamedGroup::X25519MlKem768));
+    assert_eq!(r.group, Some(NamedGroup::SecP384r1MlKem1024));
     assert!(r.has(Property::PostQuantumKeyExchange));
     assert!(r.has(Property::ServerAuthenticated));
     assert!(!r.has(Property::MutualAuthentication));
@@ -34,7 +34,7 @@ fn default_profile_negotiates_hybrid_post_quantum() {
     let json = r.to_json();
     exchange(&mut c, &mut s);
     assert!(
-        json.contains(r#""keyExchangeGroup":"group:x25519mlkem768""#),
+        json.contains(r#""keyExchangeGroup":"group:secp384r1mlkem1024""#),
         "{json}"
     );
 }

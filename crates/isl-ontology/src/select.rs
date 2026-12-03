@@ -241,6 +241,8 @@ pub fn recommend(intent_id: &str, policy: &Policy) -> Result<Recommendation, NoR
             "Admits algorithms that are not FIPS-approved."
         } else if pq && !pq_first(p) {
             "Accepts classical-only key exchange."
+        } else if p.id == "profile:compat" {
+            "The explicit way back to the pre-D5 default: classical groups and AES-128 kept. A downgrade; chosen only for a peer that offers no post-quantum hybrid, and only with the user's say-so."
         } else if p.id == "profile:dal-a" {
             "Narrower than needed: a single parameter set chosen to reduce certification scope, which costs interoperability."
         } else if p.id == "profile:cnsa-1" {

@@ -298,11 +298,17 @@ const ASSESSED: &[&str] = &[
 /// everything the endpoint would accept.
 ///
 /// `verdict` is `national-security-profile` when every algorithm is one
-/// the profile allows; `cnsa-listed` when each is in Table I or II but some
-/// fall outside the profile (classical P-384 alone, the CSA's CNSA 1.0
-/// interim, or ML-KEM-1024 or ML-DSA-87 alone, which the profile refuses);
-/// `weak` when any is in neither table; `no-session` when the handshake did
-/// not get far enough to say.
+/// the profile allows; `cnsa-first-fallback` when the key exchange and suite
+/// are ones `profile:default` offers but not the profile's own (X25519MLKEM768
+/// or ChaCha20-Poly1305 in place of the CNSA hybrid or AES-256-GCM, and
+/// possibly a classical peer signature): the default's post-quantum fallback,
+/// graded as not reaching CNSA 2.0, with `diagnostic` saying why and
+/// recommending the CNSA option (owner decision D6); `cnsa-listed` when each
+/// is in Table I or II but some fall outside the profile (classical P-384
+/// alone, the CSA's CNSA 1.0 interim, or ML-KEM-1024 or ML-DSA-87 alone, which
+/// the profile refuses); `weak` when any is in neither table and the session
+/// is not the default's fallback; `no-session` when the handshake did not get
+/// far enough to say.
 pub fn cnsa_assessment(report: &Json) -> Json {
     use isl_ontology::cnsa;
     let mut out: Vec<(String, Json)> = vec![
@@ -366,16 +372,56 @@ pub fn cnsa_assessment(report: &Json) -> Json {
             Json::Object(item.into_iter().map(|(k, v)| (k.to_string(), v)).collect()),
         ));
     }
+    let text = |field: &str| match report.get(field) {
+        Some(Json::String(id)) => Some(id.as_str()),
+        _ => None,
+    };
+    // What `profile:default` offers: the CNSA hybrid and one fallback hybrid,
+    // AES-256-GCM and ChaCha20-Poly1305. Anything else is outside it.
+    let in_default = text("keyExchangeGroup")
+        .is_some_and(|g| isl_ontology::profiles::DEFAULT_GROUPS.contains(&g))
+        && text("cipherSuite").is_some_and(|c| isl_ontology::profiles::DEFAULT_SUITES.contains(&c));
     let verdict = if !complete {
         "no-session"
     } else if all_in {
         "national-security-profile"
+    } else if in_default {
+        "cnsa-first-fallback"
     } else if all_listed {
         "cnsa-listed"
     } else {
         "weak"
     };
     out.push(("verdict".into(), Json::str(verdict)));
+    out.push(("gradedAgainstDefault".into(), Json::str("profile:default")));
+    if complete {
+        if let Some(group) = text("keyExchangeGroup") {
+            let d = cnsa::diagnose(
+                group,
+                text("cipherSuite"),
+                text("peerSignatureScheme"),
+                text("peerKey"),
+            );
+            let strs =
+                |v: &[String]| Json::Array(v.iter().map(|x| Json::str(x.as_str())).collect());
+            out.push((
+                "diagnostic".into(),
+                Json::Object(
+                    [
+                        ("cnsa2Reached".to_string(), Json::Bool(d.reached)),
+                        ("reasons".to_string(), strs(&d.reasons)),
+                        (
+                            "classicalAcceptances".to_string(),
+                            strs(&d.classical_acceptances),
+                        ),
+                        ("recommendations".to_string(), strs(&d.recommendations)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+            ));
+        }
+    }
     out.push(("latticeAlone".into(), Json::Bool(lattice_alone)));
     out.push(("findings".into(), Json::Array(findings)));
     Json::Object(out.into_iter().collect())
@@ -666,6 +712,45 @@ mod tests {
         ));
         assert_eq!(verdict(&web), "weak");
         assert_eq!(findings(&web), 4);
+
+        // The default's post-quantum fallback (D5, D6): X25519MLKEM768 with a
+        // classical peer signature is graded as the fallback, not as weak,
+        // and the diagnostic says why and recommends the CNSA option.
+        let fallback = cnsa_assessment(&report(
+            "suite:tls-aes-256-gcm-sha384",
+            "group:x25519mlkem768",
+            "sigscheme:ecdsa-secp256r1-sha256",
+            "key:ecdsa-p256",
+            128,
+        ));
+        assert_eq!(verdict(&fallback), "cnsa-first-fallback", "{fallback}");
+        let diag = fallback.get("diagnostic").unwrap();
+        assert_eq!(
+            diag.get("cnsa2Reached").and_then(|v| v.as_bool()),
+            Some(false)
+        );
+        let text = diag.to_string();
+        assert!(text.contains("did not offer or select SecP384r1MLKEM1024"));
+        assert!(text.contains(
+            "the peer can enable SecP384r1MLKEM1024 (RFC 10024), as IronSocketLayer does"
+        ));
+        assert!(text.contains("sigscheme:ecdsa-secp256r1-sha256"));
+        // The same keys with the CNSA hybrid and P-384 reach the profile, with
+        // nothing to recommend.
+        assert!(nss
+            .get("diagnostic")
+            .and_then(|d| d.get("recommendations"))
+            .and_then(|r| r.as_array())
+            .is_some_and(|r| r.is_empty()));
+        // A classical-only group is never the fallback.
+        let classical = cnsa_assessment(&report(
+            "suite:tls-aes-256-gcm-sha384",
+            "group:x25519",
+            "sigscheme:ecdsa-secp256r1-sha256",
+            "key:ecdsa-p256",
+            128,
+        ));
+        assert_ne!(verdict(&classical), "cnsa-first-fallback");
 
         // RSA with SHA-384 is listed only with a modulus of 3072 bits or more.
         for (bits, want) in [(112, "weak"), (128, "cnsa-listed")] {

@@ -61,8 +61,8 @@ fn first_session(cc: &Arc<ClientConfig>, sc: &Arc<ServerConfig>, name: &str) {
 #[test]
 fn a_ticket_resumes_without_certificates_and_keeps_post_quantum_key_exchange() {
     let pki = Pki::new(KeyKind::EcdsaP256, "server.test");
-    let cc = Arc::new(pki.client_config(Profile::Default));
-    let sc = Arc::new(pki.server_config(Profile::Default));
+    let cc = Arc::new(pki.client_config(Profile::Compat));
+    let sc = Arc::new(pki.server_config(Profile::Compat));
     first_session(&cc, &sc, "server.test");
 
     let (mut c, mut s) = connect(cc.clone(), sc.clone(), "server.test").unwrap();

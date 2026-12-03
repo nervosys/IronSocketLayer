@@ -139,12 +139,12 @@ fn a_server_without_a_policy_skips_early_data() {
 #[test]
 fn a_hello_retry_request_ends_early_data() {
     let pki = Pki::new(KeyKind::EcdsaP256, "server.test");
-    let mut cc = pki.client_config(Profile::Default);
+    let mut cc = pki.client_config(Profile::Compat);
     cc.early_data = true;
     cc.common.groups = vec![NamedGroup::X25519, NamedGroup::Secp384r1];
     cc.initial_key_shares = 1;
     let cc = Arc::new(cc);
-    let mut sc = pki.server_config(Profile::Default);
+    let mut sc = pki.server_config(Profile::Compat);
     sc.early_data = Some(EarlyDataPolicy::new(16_384));
     let first = Arc::new(sc.clone());
     get_ticket(&cc, &first);
@@ -308,12 +308,12 @@ mod quic_0rtt {
 fn skipping_early_data_ends_at_the_second_client_hello() {
     use ironsocketlayer::ErrorKind;
     let pki = Pki::new(KeyKind::EcdsaP256, "server.test");
-    let mut cc = pki.client_config(Profile::Default);
+    let mut cc = pki.client_config(Profile::Compat);
     cc.early_data = true;
     cc.common.groups = vec![NamedGroup::X25519, NamedGroup::Secp384r1];
     cc.initial_key_shares = 1;
     let cc = Arc::new(cc);
-    let mut sc = pki.server_config(Profile::Default);
+    let mut sc = pki.server_config(Profile::Compat);
     sc.early_data = Some(EarlyDataPolicy::new(16_384));
     get_ticket(&cc, &Arc::new(sc.clone()));
     sc.common.groups = vec![NamedGroup::Secp384r1];

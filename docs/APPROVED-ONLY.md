@@ -40,7 +40,7 @@ others. In IronSocketLayer that means:
 | | Default build | `--cfg ic_approved_only` |
 |---|---|---|
 | `profile:fips-140-3`, `profile:cnsa-1`, `profile:cnsa-2`, `profile:dal-a` | available | available, unchanged |
-| `profile:default`, `profile:post-quantum` | available | **unavailable**: refused with `error:invalid-config`, never narrowed to what remains |
+| `profile:default`, `profile:compat`, `profile:post-quantum` | available | **unavailable**: refused with `error:invalid-config`, never narrowed to what remains |
 | An intent whose profile is unavailable (`intent:https-client` with no FIPS policy, for example) | | `error:invalid-config`; with `IntentPolicy { require_fips: true, .. }` it gets `profile:fips-140-3`, as in every build |
 | TLS_CHACHA20_POLY1305_SHA256, X25519, X25519MLKEM768, Ed25519 | implemented | not implemented; a configuration naming one is `error:invalid-config` |
 | Ed25519 signing key (seed, PKCS#8, generation) | loads | `error:invalid-config` |

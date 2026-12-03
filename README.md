@@ -10,6 +10,11 @@ measurement instrumentation: an allocation counter and the Cortex-M4 stack
 probe. The excluded `bench/`, `fuzz/` and `embedded/` crates have their own
 dependencies, which never reach the library's.)
 
+The session below was recorded before the default changed (see [Defaults](#defaults)):
+the default now offers SecP384r1MLKEM1024 first, drops AES-128, and reports
+a fallback to X25519MLKEM768 and a classical peer signature, as this one
+would be, under `cnsaDiagnostic`.
+
 ```console
 $ isl probe cloudflare.com --alpn h2,http/1.1
 cloudflare.com:443 state:connected
@@ -66,8 +71,8 @@ pins the peer's public key instead, which is stricter and easier to provision.
 | PKI | RFC 5280 path building and validation, name constraints (dNSName, iPAddress), EKU, RFC 6125 name matching with no CN fallback, wildcards refused directly over registry suffixes such as `co.uk`, SPKI pinning, a certificate builder for ephemeral agent identities, PKCS#8 and PEM loading (including OpenSSL's ML-DSA key format) |
 | Revocation | **CRLs** (RFC 5280 §5), checked along the whole path on both sides from a caller-filled `CrlStore`, with `require_crl` to demand coverage, and `x509::crl::build` so a private CA can revoke an agent. OCSP stapling (RFC 6066, RFC 6960): client policy `Off`, `IfStapled` (default) or `RequireStaple`; staples must be signed by the issuer or its certified delegate and be current; a revoked certificate is always fatal. Servers staple a supplied response, and `x509::ocsp::build_response` mints one for a private CA. |
 | Constrained links | `record_size_limit` (RFC 8449) in both directions |
-| Privacy | **Encrypted Client Hello** (RFC 9849, HPKE per RFC 9180), client and server, over TCP and QUIC, including HelloRetryRequest and `retry_configs`. Configured ECH is used or the connection fails; the real name is never sent in the clear as a fallback. `isl probe --ech` fetches the host's configuration over DNS-over-HTTPS. Without a configuration, clients (both engines) send ECH GREASE by default, so the connections that do use ECH do not stand out. |
-| Profiles | `default` (general-purpose: hybrid first, classical fallback, AES-256 first), `post-quantum`, `post-quantum-hybrid`, `fips-140-3`, `cnsa-1`, `cnsa-2` (the exclusive national-security profile: SecP384r1MLKEM1024, AES-256-GCM-SHA384, ECDSA P-384; never a lattice algorithm alone), `dal-a` |
+| Privacy | **Encrypted Client Hello** (RFC 9849, HPKE per RFC 9180), client and server, over TCP and QUIC, including HelloRetryRequest and `retry_configs`. Configured ECH is used or the connection fails; the real name is never sent in the clear as a fallback. `isl probe --ech` fetches the host's configuration over DNS-over-HTTPS. Without a configuration, clients (both engines) send ECH GREASE by default, so the connections that do use ECH do not stand out; under the exclusive CNSA profiles GREASE is off, because it would put HPKE over X25519 on the wire. |
+| Profiles | `default` (CNSA first, post-quantum fallback: SecP384r1MLKEM1024 then X25519MLKEM768, AES-256-GCM then ChaCha20-Poly1305, never classical-only key exchange, no AES-128; see [Defaults](#defaults)), `compat` (the pre-0.9 default, explicit opt-in: classical fallback and AES-128 kept), `post-quantum`, `post-quantum-hybrid`, `fips-140-3`, `cnsa-1`, `cnsa-2` (the exclusive national-security profile: SecP384r1MLKEM1024, AES-256-GCM-SHA384, ECDSA P-384; never a lattice algorithm alone), `dal-a` |
 | Crypto inventory | `isl inventory --json` (MCP `crypto_inventory`): every negotiable algorithm with its FIPS, post-quantum and CNSA standing and where it is offered; `isl probe <host>...` flags each endpoint's negotiated algorithms against the CNSA tables and `profile:cnsa-2` (see [SECURITY.md](SECURITY.md)) |
 | Targets | `std`; `no_std + alloc` (builds for `thumbv7em-none-eabihf`); a separate fixed-capacity TLS 1.3 engine, `fixed::Connection`, over caller-owned storage with no allocation after initialization (host-tested; see [READINESS.md](docs/READINESS.md)) |
 
@@ -243,6 +248,66 @@ $ echo '{"side":"client","intent":"intent:https-client"}' | isl check-config -
 $ isl capabilities
 $ isl mcp        # { "mcpServers": { "ironsocketlayer": { "command": "isl", "args": ["mcp"] } } }
 ```
+
+## Defaults
+
+What you get when you choose no profile (`Profile::Default`, `profile:default`)
+follows the NSA's CNSA 2.0 recommendations (NSA CSA PP-26-4956; owner decision
+D5, "CNSA first, post-quantum fallback"). This is not CNSA 2.0 conformance and
+not a validation: IronCrypto is not CMVP validated.
+
+| | Default (CNSA first) | `compat` (the pre-0.9 default) | `cnsa-2` (exclusive) |
+|---|---|---|---|
+| Key exchange | SecP384r1MLKEM1024, then X25519MLKEM768 | X25519MLKEM768, X25519, P-384, P-256 | SecP384r1MLKEM1024 |
+| Classical-only groups | none: a peer offering only X25519 or P-384 is refused | yes | none |
+| Suites | TLS_AES_256_GCM_SHA384, then TLS_CHACHA20_POLY1305_SHA256 | AES-256-GCM, ChaCha20-Poly1305, AES-128-GCM | TLS_AES_256_GCM_SHA384 |
+| Our own signatures and keys | ECDSA P-384 (ML-DSA-87 offered second) | ECDSA P-256 first | ECDSA P-384 |
+| Peer signatures accepted | ECDSA P-384, ML-DSA, and the classical web-PKI ones (ECDSA P-256, Ed25519, RSA 2048 and up), each reported | all of those | ECDSA P-384 only |
+| ECH GREASE | on | on | off |
+| Key shares sent | two (both hybrids), no extra round trip for a fallback peer | two | one |
+
+- A session that lands on X25519MLKEM768, ChaCha20-Poly1305 or a classical peer
+  signature did not reach CNSA 2.0. The session report's `cnsaDiagnostic`
+  member says what was negotiated, why, which classical signatures were
+  accepted (`classicalAcceptances`), and what the peer can do, for example "the
+  peer can enable SecP384r1MLKEM1024 (RFC 10024), as IronSocketLayer does". The
+  diagnostic changes no protocol message. `isl probe` grades each session
+  against it: verdict `cnsa-first-fallback` for the default's fallback,
+  `national-security-profile` for a session `cnsa-2` would also accept.
+- The fixed-capacity engine needs room for both initial key shares:
+  `private_key` 5648 bytes and `public_key` 2881 bytes (it was 3234 and 1665).
+  Set `initial_key_shares = 1` to need only the first.
+- To opt back: `Profile::Compat` (`--profile compat`, `"profile":"profile:compat"`).
+  It is a downgrade, so choose it deliberately, for a peer that offers no
+  post-quantum hybrid. For the national-security profile choose `cnsa-2`.
+
+## Recommended deployment
+
+IronSocketLayer is **unreleased on this branch** (`cnsa-hybrid`; the last
+release is 0.8.0, which has the old default) and depends on an unreleased
+IronPKI branch, so it cannot be published until that is released. Statuses
+below are as known from this repository, on 2026-12-03.
+
+| Job | Use | Status |
+|---|---|---|
+| TLS servers and clients | IronSocketLayer, or rustls with IronCrypto's `ic-rustls` provider | IronSocketLayer: this unreleased branch. `ic-rustls`: a crate in the IronCrypto repository, released with IronCrypto 0.4.0 |
+| SSH | IronSecureShell | in development, private repository; not released |
+| S/MIME | IronSecureMail | in development, private repository; not released |
+| Files and signatures | IronPrivacyGuard | not verified from this repository; see its own repository |
+| PKI | IronPKI | 0.5.0 released; the CNSA policy used here is on an unreleased branch |
+| Key custody | IronKeys | in development; not released |
+| Primitives | IronCrypto | 0.4.0 released |
+
+- **Browsers.** There is no IronSecurity browser. Recommend the servers
+  browsers reach: terminate TLS with IronSocketLayer or `ic-rustls`. Current
+  browsers offer X25519MLKEM768, so they get the post-quantum fallback;
+  SecP384r1MLKEM1024 needs a client that offers it, such as IronSocketLayer,
+  `ic-rustls` or OpenSSL 3.5 and later.
+- **VPN.** The stack has no IPsec/IKE or WireGuard-compatible VPN today.
+  TUNDRA (private, in development, not yet reviewed) is a secure transport,
+  not a VPN product.
+- These are recommendations of one way to get the CNSA first default, not the
+  only way: OpenSSL 3.5 and later also offers SecP384r1MLKEM1024.
 
 ## Security
 

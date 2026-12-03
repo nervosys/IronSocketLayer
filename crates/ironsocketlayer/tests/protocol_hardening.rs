@@ -721,7 +721,7 @@ fn the_fixed_client_greases_ech() {
 #[test]
 fn the_legacy_record_version_is_ignored() {
     let pki = Pki::new(KeyKind::EcdsaP256, "server.test");
-    let mut cc = pki.client_config(Profile::Default);
+    let mut cc = pki.client_config(Profile::Compat);
     cc.common.groups = vec![NamedGroup::X25519];
     cc.ech_grease = false;
     let cc = Arc::new(cc);
@@ -1183,7 +1183,7 @@ fn both_engines_treat_a_cookie_alike() {
     ];
     // In a first ClientHello: ignored.
     let sc = server_config(&pki);
-    let mut cc = pki.client_config(Profile::Default);
+    let mut cc = pki.client_config(Profile::Compat);
     cc.common.groups = vec![NamedGroup::X25519];
     cc.ech_grease = false;
     let mut hello = Connection::client(Arc::new(cc), "server.test")
@@ -1204,7 +1204,7 @@ fn both_engines_treat_a_cookie_alike() {
         [0x00u8, 0x2c, 0x00, 0x04, 0x04, 0x00, b'c', b'o'].as_slice(),
         [0x00u8, 0x2c, 0x00, 0x02, 0x00, 0x00].as_slice(),
     ] {
-        let mut cc = pki.client_config(Profile::Default);
+        let mut cc = pki.client_config(Profile::Compat);
         cc.common.groups = vec![NamedGroup::X25519];
         cc.ech_grease = false;
         let mut hello = Connection::client(Arc::new(cc), "server.test")
@@ -1228,7 +1228,7 @@ fn both_engines_treat_a_cookie_alike() {
     // illegal_parameter.
     let mut sc = server_config(&pki);
     sc.common.groups = vec![NamedGroup::Secp256r1];
-    let mut cc = pki.client_config(Profile::Default);
+    let mut cc = pki.client_config(Profile::Compat);
     cc.common.groups = vec![NamedGroup::X25519, NamedGroup::Secp256r1];
     cc.initial_key_shares = 1;
     cc.ech_grease = false;
@@ -1376,7 +1376,7 @@ fn both_engines_handle_alerts_alike() {
 fn both_clients_ignore_a_server_hello_legacy_version_above_ssl3() {
     let pki = Pki::new(KeyKind::EcdsaP256, "server.test");
     let sc = Arc::new(server_config(&pki));
-    let mut cc = pki.client_config(Profile::Default);
+    let mut cc = pki.client_config(Profile::Compat);
     cc.tickets = None;
     cc.common.groups = vec![NamedGroup::X25519];
     // The ServerHello record alone, its legacy_version (after the record and
@@ -1431,7 +1431,7 @@ fn both_clients_ignore_a_server_hello_legacy_version_above_ssl3() {
 fn both_engines_skip_server_name_entries_of_other_types() {
     let pki = Pki::new(KeyKind::EcdsaP256, "server.test");
     let sc = server_config(&pki);
-    let mut cc = pki.client_config(Profile::Default);
+    let mut cc = pki.client_config(Profile::Compat);
     cc.common.groups = vec![NamedGroup::X25519];
     cc.ech_grease = false;
     let mut hello = Connection::client(Arc::new(cc), "server.test")
@@ -1484,7 +1484,7 @@ fn both_engines_skip_server_name_entries_of_other_types() {
 fn both_engines_treat_the_legacy_version_alike() {
     let pki = Pki::new(KeyKind::EcdsaP256, "server.test");
     let sc = server_config(&pki);
-    let mut cc = pki.client_config(Profile::Default);
+    let mut cc = pki.client_config(Profile::Compat);
     cc.common.groups = vec![NamedGroup::X25519];
     cc.ech_grease = false;
     let hello = Connection::client(Arc::new(cc), "server.test")

@@ -90,7 +90,7 @@ post-quantum key exchange instead, in which every component is approved.
 The profiles above refuse non-approved algorithms at configuration time;
 the algorithms are still in the program. Built with IronCrypto's
 `--cfg ic_approved_only`, they are not: ChaCha20-Poly1305, X25519, Ed25519
-and HPKE are left out, `profile:default` and `profile:post-quantum` are
+and HPKE are left out, `profile:default`, `profile:compat` and `profile:post-quantum` are
 unavailable, and ECH is refused. The module comes up in approved mode and
 serves nothing until `enable_fips()` has run its self-tests. See
 [APPROVED-ONLY.md](APPROVED-ONLY.md). This is still not a validation.

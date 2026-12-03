@@ -182,7 +182,10 @@ fn fixed_retry_revocation_and_named_profiles_do_not_allocate() {
         sc.tickets = None;
         sc.client_auth = ClientAuth::Required(PeerVerification::Roots(pki.roots()));
         if profile == Profile::Default {
-            sc.common.groups = vec![ironsocketlayer::enums::NamedGroup::Secp384r1];
+            // One key share, for the CNSA hybrid; a server with only the
+            // fallback hybrid answers with a HelloRetryRequest.
+            cc.initial_key_shares = 1;
+            sc.common.groups = vec![ironsocketlayer::enums::NamedGroup::X25519MlKem768];
         }
         cc.revocation = ironsocketlayer::config::Revocation::RequireStaple;
         sc.identities[0].ocsp = Some(std::sync::Arc::new(pki.staple(
@@ -616,14 +619,31 @@ fn seeded(client: bool) -> ic_drbg::Rng {
 #[test]
 fn mutated_flights_never_panic_and_failures_latch() {
     let pki = Pki::new(KeyKind::EcdsaP256, "server.test");
+    // The default, with its two hybrid key shares: nothing panics and a
+    // refusal latches. Most of its flights are key-share bytes, which a flip
+    // does not make a peer refuse (an X25519 point is any 32 bytes), so the
+    // share of refusals is checked on the same flights with the one share
+    // the default carried before D5, X25519MLKEM768.
     let (cc, sc) = mtls(&pki);
+    mutated_flights(&cc, &sc, false);
+    let (mut cc, mut sc) = mtls(&pki);
+    cc.common.groups = vec![ironsocketlayer::enums::NamedGroup::X25519MlKem768];
+    sc.common.groups = vec![ironsocketlayer::enums::NamedGroup::X25519MlKem768];
+    mutated_flights(&cc, &sc, true);
+}
+
+fn mutated_flights(
+    cc: &ironsocketlayer::config::ClientConfig,
+    sc: &ironsocketlayer::config::ServerConfig,
+    most_refused: bool,
+) {
     // Record the real flights.
     let (hello, answer) = {
         let (mut cb, mut sb) = (Buffers::new(), Buffers::new());
         let (mut cr, mut sr) = (seeded(true), seeded(false));
-        let c = Connection::client(&cc, "server.test", &mut cr, cb.storage(), Limits::default())
+        let c = Connection::client(cc, "server.test", &mut cr, cb.storage(), Limits::default())
             .unwrap();
-        let mut s = Connection::server(&sc, &mut sr, sb.storage(), Limits::default()).unwrap();
+        let mut s = Connection::server(sc, &mut sr, sb.storage(), Limits::default()).unwrap();
         let hello = c.outgoing().to_vec();
         s.receive(&hello).unwrap();
         (hello, s.outgoing().to_vec())
@@ -657,7 +677,7 @@ fn mutated_flights_never_panic_and_failures_latch() {
     for m in variants(&hello) {
         let mut sb = Buffers::new();
         let mut sr = seeded(false);
-        let mut s = Connection::server(&sc, &mut sr, sb.storage(), Limits::default()).unwrap();
+        let mut s = Connection::server(sc, &mut sr, sb.storage(), Limits::default()).unwrap();
         let r = s.receive(&m);
         refused += r.is_err() as usize;
         latched(r, &mut s);
@@ -665,17 +685,19 @@ fn mutated_flights_never_panic_and_failures_latch() {
     for m in variants(&answer) {
         let mut cb = Buffers::new();
         let mut cr = seeded(true);
-        let mut c =
-            Connection::client(&cc, "server.test", &mut cr, cb.storage(), Limits::default())
-                .unwrap();
+        let mut c = Connection::client(cc, "server.test", &mut cr, cb.storage(), Limits::default())
+            .unwrap();
         let r = c.receive(&m);
         refused += r.is_err() as usize;
         latched(r, &mut c);
     }
     // Byte flips in authenticated data must mostly be refused.
     assert!(
-        refused > (hello.len() + answer.len()) / 5 / 2,
-        "only {refused} refused"
+        !most_refused || refused > (hello.len() + answer.len()) / 5 / 2,
+        "only {refused} refused of {} flips and cuts ({} + {} bytes)",
+        (hello.len() + answer.len()) / 5 + 14,
+        hello.len(),
+        answer.len()
     );
 }
 

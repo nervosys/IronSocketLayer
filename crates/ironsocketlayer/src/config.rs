@@ -136,11 +136,23 @@ use crate::x509::RootStore;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Profile {
-    /// Modern interoperable defaults for general-purpose use: hybrid
-    /// post-quantum key exchange first, AES-256 first, with classical groups
-    /// kept as the fallback so classical peers still connect. Not for a
-    /// National Security System: that is [`Self::Cnsa2`], which is exclusive.
+    /// What you get when nothing is chosen: CNSA first, post-quantum
+    /// fallback (owner decision D5, 2026-12-03; NSA CSA PP-26-4956). The
+    /// first choices are [`Self::Cnsa2`]'s: SecP384r1MLKEM1024, then
+    /// TLS_AES_256_GCM_SHA384, and our own keys are ECDSA P-384. After them
+    /// come X25519MLKEM768 (what browsers offer) and ChaCha20-Poly1305, so
+    /// internet interoperability stays. Never classical-only key exchange,
+    /// never a lattice group alone, never AES-128. Peer signatures may still
+    /// be classical, because the public web PKI is; each such acceptance is
+    /// named in the session report. Not exclusive: that is [`Self::Cnsa2`].
+    /// [`Self::Compat`] is the explicit way back to the old behaviour.
+    /// `REQ-CFG-013`.
     Default,
+    /// The behaviour of [`Self::Default`] before D5, kept as an explicit
+    /// opt-in: X25519MLKEM768 first, classical groups kept as the fallback,
+    /// AES-128 offered. A session can end with no post-quantum protection;
+    /// choosing this profile is a downgrade from the default.
+    Compat,
     /// Hybrid post-quantum key exchange only (X25519MLKEM768 or
     /// SecP256r1MLKEM768); classical-only and lattice-only groups refused.
     PostQuantum,
@@ -169,6 +181,7 @@ impl Profile {
     /// Every profile.
     pub const ALL: &'static [Profile] = &[
         Self::Default,
+        Self::Compat,
         Self::PostQuantum,
         Self::PostQuantumHybrid,
         Self::Fips140_3,
@@ -181,6 +194,7 @@ impl Profile {
     pub const fn id(self) -> &'static str {
         match self {
             Self::Default => "profile:default",
+            Self::Compat => "profile:compat",
             Self::PostQuantum => "profile:post-quantum",
             Self::PostQuantumHybrid => "profile:post-quantum-hybrid",
             Self::Fips140_3 => "profile:fips-140-3",
@@ -203,10 +217,11 @@ impl Profile {
         }
         use CipherSuite as C;
         match self {
-            // AES-256 first in the default too: AES-128 stays offered, so a
-            // peer that prefers it still gets it, and leading with the
-            // stronger key costs no interoperability.
-            Self::Default | Self::PostQuantum | Self::PostQuantumHybrid => &[
+            // D5: AES-256-GCM first, ChaCha20-Poly1305 second, no AES-128.
+            Self::Default => &[C::TlsAes256GcmSha384, C::TlsChaCha20Poly1305Sha256],
+            // AES-256 first here too: AES-128 stays offered, so a peer that
+            // prefers it still gets it.
+            Self::Compat | Self::PostQuantum | Self::PostQuantumHybrid => &[
                 C::TlsAes256GcmSha384,
                 C::TlsChaCha20Poly1305Sha256,
                 C::TlsAes128GcmSha256,
@@ -224,11 +239,15 @@ impl Profile {
         }
         use NamedGroup as G;
         match self {
-            // The hybrid first, with classical fallback for classical peers.
-            // X25519 carries the second key share; P-384 is listed before
-            // P-256 because neither carries a share, so the order costs no
-            // round trip.
-            Self::Default => &[G::X25519MlKem768, G::X25519, G::Secp384r1, G::Secp256r1],
+            // D5: CNSA first, post-quantum fallback. Both are hybrids and
+            // both carry a key share, so a peer that offers only the second
+            // costs no round trip. No classical-only group.
+            Self::Default => &[G::SecP384r1MlKem1024, G::X25519MlKem768],
+            // The pre-D5 default: the hybrid first, with classical fallback
+            // for classical peers. X25519 carries the second key share; P-384
+            // is listed before P-256 because neither carries a share, so the
+            // order costs no round trip.
+            Self::Compat => &[G::X25519MlKem768, G::X25519, G::Secp384r1, G::Secp256r1],
             // No lattice-only group: ML-KEM-768 alone was dropped after the
             // 2026-11-30 module-lattice result (rule `no-lattice-alone`).
             Self::PostQuantum => &[G::X25519MlKem768, G::SecP256r1MlKem768],
@@ -257,7 +276,25 @@ impl Profile {
         }
         use SignatureScheme as S;
         match self {
+            // D5: the schemes we sign with first (ECDSA P-384, D3; ML-DSA-87),
+            // then the classical ones accepted from a peer only, because the
+            // public web PKI is classical. Each acceptance is reported
+            // (`SessionReport::classical_acceptances`).
             Self::Default => &[
+                S::EcdsaSecp384r1Sha384,
+                S::MlDsa87,
+                S::MlDsa65,
+                S::EcdsaSecp256r1Sha256,
+                S::Ed25519,
+                S::EcdsaSecp521r1Sha512,
+                S::RsaPssRsaeSha256,
+                S::RsaPssRsaeSha384,
+                S::RsaPssRsaeSha512,
+                S::RsaPkcs1Sha256,
+                S::RsaPkcs1Sha384,
+                S::RsaPkcs1Sha512,
+            ],
+            Self::Compat => &[
                 S::EcdsaSecp256r1Sha256,
                 S::Ed25519,
                 S::EcdsaSecp384r1Sha384,
@@ -350,6 +387,15 @@ impl Profile {
         }
     }
 
+    /// Whether a client under this profile sends a GREASE
+    /// `encrypted_client_hello` when it has no ECH configuration. Off under
+    /// the exclusive CNSA profiles: GREASE would put an extension carrying
+    /// HPKE over X25519 on the wire, outside the profile (`REQ-CFG-012`,
+    /// owner decision D5). The default profile is unchanged: on.
+    pub const fn sends_ech_grease(self) -> bool {
+        !self.is_cnsa()
+    }
+
     /// Whether this build can provide the profile at all. `REQ-CFG-004`.
     ///
     /// A build without an algorithm a profile needs refuses the profile
@@ -365,16 +411,17 @@ impl Profile {
         !(cfg!(ic_approved_only)
             && matches!(
                 self,
-                Self::Default | Self::PostQuantum | Self::PostQuantumHybrid
+                Self::Default | Self::Compat | Self::PostQuantum | Self::PostQuantumHybrid
             ))
     }
 
     /// How many key shares a client sends in its first flight. Two for the
-    /// default profile — the hybrid and X25519 — so a classical-only server
-    /// does not cost a HelloRetryRequest.
+    /// default profile, SecP384r1MLKEM1024 and X25519MLKEM768, so a peer
+    /// that offers only the second does not cost a HelloRetryRequest; two for
+    /// the compatibility profile, the hybrid and X25519.
     pub const fn initial_key_shares(self) -> usize {
         match self {
-            Self::Default => 2,
+            Self::Default | Self::Compat => 2,
             _ => 1,
         }
     }
@@ -921,7 +968,8 @@ pub struct ClientConfig {
     pub ech_configs: Option<Vec<u8>>,
     /// Without `ech_configs`, send a GREASE `encrypted_client_hello`
     /// extension (RFC 9849 §6.2), so that connections which do use ECH do not
-    /// stand out. On by default. REQ-ECH-011.
+    /// stand out. On by default, except under the CNSA profiles, where it is
+    /// off and cannot be turned on. REQ-ECH-011, REQ-CFG-012.
     pub ech_grease: bool,
     /// Where session tickets are kept, keyed by server name; `None` disables
     /// resumption. Shared by every connection made with this configuration.
@@ -942,7 +990,7 @@ impl ClientConfig {
             external_psk: None,
             early_data: false,
             ech_configs: None,
-            ech_grease: true,
+            ech_grease: profile.sends_ech_grease(),
             tickets: default_ticket_store(profile),
         })
     }
@@ -974,7 +1022,10 @@ impl ClientConfig {
         if self.early_data {
             out.push(Relaxation::EarlyData);
         }
-        if self.ech_configs.is_none() && !self.ech_grease {
+        // Off is the profile's own setting under a CNSA profile, not a
+        // relaxation of it.
+        if self.ech_configs.is_none() && !self.ech_grease && self.common.profile.sends_ech_grease()
+        {
             out.push(Relaxation::NoEchGrease);
         }
         out
@@ -1040,6 +1091,13 @@ impl ClientConfig {
                 return Err(Error::new(
                     ErrorKind::InvalidConfig,
                     "the CNSA profiles require certificate authentication, not an external PSK alone",
+                ));
+            }
+            // REQ-CFG-012: GREASE would offer HPKE over X25519 too.
+            if self.ech_grease {
+                return Err(Error::new(
+                    ErrorKind::InvalidConfig,
+                    "GREASE ECH offers HPKE over X25519, which a CNSA profile excludes",
                 ));
             }
             // REQ-CFG-012: ECH's HPKE runs over X25519, outside the profile.

@@ -112,18 +112,23 @@ migration.
   nothing, but a passive detector that reads ECH suite identifiers will see
   it.
 
-## The default profile is general-purpose
+## The default profile is CNSA first, post-quantum fallback
 
-`profile:default` is for general-purpose clients and servers that must reach
-classical peers, not for National Security Systems. It offers X25519MLKEM768
-first, then X25519 (which carries the second key share, so a classical-only
-server costs no round trip), P-384 and P-256 as fallbacks, and
-AES-256-GCM first, then ChaCha20-Poly1305 and AES-128-GCM. Leading with
-AES-256 and with P-384 among the classical groups costs no interoperability,
-because the others are still offered. A classical session it accepts is
-recorded as such in the `SessionReport`. A National Security System uses
-`profile:cnsa-2`, which keeps no classical-only default, as the CSA's
-action 5 asks.
+`profile:default` follows the NSA's CNSA 2.0 recommendations without being the
+exclusive national-security profile (owner decision D5, 2026-12-03). It offers
+SecP384r1MLKEM1024 first and X25519MLKEM768 second, and TLS_AES_256_GCM_SHA384
+first, then ChaCha20-Poly1305. It offers no classical-only group and no
+AES-128, so a peer that offers only those is refused. Our own keys default to
+ECDSA P-384. It still verifies classical peer signatures (ECDSA P-256,
+Ed25519, RSA), because the public web PKI is classical and signatures are not
+open to harvest-now-decrypt-later; each one accepted, and each session that
+landed on X25519MLKEM768 instead of the CNSA hybrid, is reported in the
+`SessionReport` under `cnsaDiagnostic`, with the reason and a recommendation.
+`profile:compat` is the explicit opt-back to the pre-D5 default (classical
+groups and AES-128 kept), a downgrade. A National Security System uses
+`profile:cnsa-2`, which accepts nothing outside CNSA 2.0 plus the P-384
+halves, as the CSA's action 5 asks. None of this is a validation: IronCrypto
+is not CMVP validated.
 
 ## Government advisories and research (2026-11-30 to 2026-12-02)
 

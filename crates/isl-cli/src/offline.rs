@@ -195,7 +195,7 @@ fn boolean(cfg: &Json, key: &str) -> Result<Option<bool>, String> {
 /// a configuration for checking, never used to connect.
 fn stand_in_identity(profile: Profile) -> Result<Identity, String> {
     let kind = match profile {
-        Profile::Cnsa1 | Profile::Cnsa2 | Profile::DalA => KeyKind::EcdsaP384,
+        Profile::Cnsa1 | Profile::Cnsa2 | Profile::DalA | Profile::Default => KeyKind::EcdsaP384,
         _ => KeyKind::EcdsaP256,
     };
     let mut rng = ClientConfig::new(Profile::Default, RootStore::new())

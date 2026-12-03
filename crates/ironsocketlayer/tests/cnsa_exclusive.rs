@@ -214,6 +214,36 @@ fn the_client_offers_only_the_profile() {
     for s in ch.sig_algs.iter().chain(ch.sig_algs_cert.iter().flatten()) {
         assert!(SCHEMES.contains(s), "the client offers {s:?}");
     }
+    // ECH GREASE would put an extension carrying HPKE over X25519 on the
+    // wire: off under the profile (owner decision D5).
+    assert!(ch.ech.is_none(), "the client sent a GREASE ECH extension");
+}
+
+/// ECH GREASE is off under the CNSA profiles and cannot be turned on, with
+/// the engine that allocates and with the fixed-capacity one; off is the
+/// profile's own setting, not a relaxation; the default profile still sends
+/// it.
+#[test]
+fn ech_grease_is_off_under_the_profile() {
+    ironsocketlayer::policy::enable_fips().unwrap();
+    let pki = Pki::with_kinds(KeyKind::EcdsaP384, KeyKind::EcdsaP384, "nss.test");
+    for p in [Profile::Cnsa2, Profile::Cnsa1] {
+        let c = pki.client_config(p);
+        assert!(!c.ech_grease, "{p:?}");
+        assert!(c.relaxations().is_empty(), "{p:?}");
+        c.validate().unwrap();
+        let mut c = pki.client_config(p);
+        c.ech_grease = true;
+        let e = c.validate().unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidConfig);
+        assert_eq!(
+            e.context(),
+            "GREASE ECH offers HPKE over X25519, which a CNSA profile excludes"
+        );
+    }
+    assert!(!Profile::Cnsa2.sends_ech_grease());
+    assert!(Profile::Default.sends_ech_grease());
+    assert!(pki.client_config(Profile::Fips140_3).ech_grease);
 }
 
 /// A handshake under the profile negotiates the hybrid, AES-256 and ECDSA

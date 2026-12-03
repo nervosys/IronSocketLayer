@@ -40,7 +40,7 @@ algorithm alone). Do not add to it: a configuration under it that names
 anything else is refused. A build without an
 algorithm a profile needs reports it unavailable instead: built with
 IronCrypto's `--cfg ic_approved_only` ([docs/APPROVED-ONLY.md](docs/APPROVED-ONLY.md)),
-`profile:default` and `profile:post-quantum` are unavailable, and so is every
+`profile:default`, `profile:compat` and `profile:post-quantum` are unavailable, and so is every
 intent that selects them unless the policy asks for FIPS. If `recommend`
 returns `unavailable` or `impossible`, report it to the user. **Do not substitute another profile.** Falling back is the downgrade
 attack, performed by the agent itself.

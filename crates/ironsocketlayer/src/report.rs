@@ -287,6 +287,38 @@ impl SessionReport {
         }
     }
 
+    /// Where this session stands against CNSA 2.0, for a session under
+    /// `profile:default` or `profile:compat`; `None` under any other profile
+    /// (the exclusive profiles cannot land short of it, and the others do not
+    /// claim it) or before a key-exchange group was chosen.
+    ///
+    /// Diagnostics only (owner decision D6): it reads what was negotiated and
+    /// changes no protocol message. It says what was negotiated, why CNSA 2.0
+    /// was not reached, every classical acceptance, and what the peer can do.
+    /// `reached` is true only when the key exchange is SecP384r1MLKEM1024, the
+    /// suite is AES-256-GCM and the peer's handshake signature and key are
+    /// ECDSA P-384 or ML-DSA-87; the peer's chain above the leaf is not
+    /// judged here.
+    pub fn cnsa_diagnostic(&self) -> Option<CnsaDiagnostic> {
+        if !matches!(self.profile, "profile:default" | "profile:compat") {
+            return None;
+        }
+        let group = self.group?;
+        let d = isl_ontology::cnsa::diagnose(
+            group.id(),
+            self.suite.map(|s| s.id()),
+            self.peer_signature_scheme.map(|s| s.id()),
+            self.peer_key,
+        );
+        Some(CnsaDiagnostic {
+            reached: d.reached,
+            negotiated_group: group,
+            reasons: d.reasons,
+            classical_acceptances: d.classical_acceptances,
+            recommendations: d.recommendations,
+        })
+    }
+
     /// Render as JSON with stable camelCase keys.
     pub fn to_json(&self) -> String {
         let mut o = JsonObject::new();
@@ -380,6 +412,9 @@ impl SessionReport {
         ind.push(']');
         fips.raw("indicators", &ind);
         o.raw("fips", &fips.finish());
+        if let Some(d) = self.cnsa_diagnostic() {
+            o.raw("cnsaDiagnostic", &d.to_json());
+        }
         o.num("keyUpdatesSent", u64::from(self.key_updates_sent));
         o.num("keyUpdatesReceived", u64::from(self.key_updates_received));
         o.num("ticketsReceived", u64::from(self.tickets_received));
@@ -403,6 +438,46 @@ impl SessionReport {
         }
         ev.push(']');
         o.raw("events", &ev);
+        o.finish()
+    }
+}
+
+/// How a session under the default profile stands against CNSA 2.0 (NSA CSA
+/// PP-26-4956): what [`SessionReport::cnsa_diagnostic`] returns. Rendered as
+/// the `cnsaDiagnostic` member of [`SessionReport::to_json`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CnsaDiagnostic {
+    /// Every checked element was a CNSA 2.0 one.
+    pub reached: bool,
+    /// The key-exchange group that was negotiated.
+    pub negotiated_group: NamedGroup,
+    /// Why not, one sentence each; empty when `reached`.
+    pub reasons: Vec<String>,
+    /// Classical peer signature schemes and keys accepted, by ontology id.
+    pub classical_acceptances: Vec<String>,
+    /// What the peer can do, one sentence each.
+    pub recommendations: Vec<String>,
+}
+
+impl CnsaDiagnostic {
+    /// Render as a JSON object.
+    pub fn to_json(&self) -> String {
+        let mut o = JsonObject::new();
+        o.str("assessedAgainst", "profile:cnsa-2");
+        o.bool("cnsa2Reached", self.reached);
+        o.str("keyExchangeGroup", self.negotiated_group.id());
+        o.raw(
+            "classicalAcceptances",
+            &json_str_array(self.classical_acceptances.iter().map(String::as_str)),
+        );
+        o.raw(
+            "reasons",
+            &json_str_array(self.reasons.iter().map(String::as_str)),
+        );
+        o.raw(
+            "recommendations",
+            &json_str_array(self.recommendations.iter().map(String::as_str)),
+        );
         o.finish()
     }
 }

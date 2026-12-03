@@ -86,8 +86,8 @@ impl Buffers {
             outgoing: vec![0; 65536],
             application: vec![0; 32768],
             certificates: vec![0; 32768],
-            private_key: vec![0; 3234],
-            public_key: vec![0; 1665],
+            private_key: vec![0; 5648],
+            public_key: vec![0; 2881],
             scratch: vec![0; 32768],
         }
     }

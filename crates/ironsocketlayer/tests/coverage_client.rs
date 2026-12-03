@@ -212,16 +212,16 @@ fn a_cookie_only_retry_is_answered_with_the_cookie_and_the_same_shares() {
 #[test]
 fn a_retry_to_another_hash_withdraws_the_ticket() {
     let pki = Pki::new(KeyKind::EcdsaP256, NAME);
-    let mut first = pki.client_config(Profile::Default);
+    let mut first = pki.client_config(Profile::Compat);
     first.common.suites = vec![CipherSuite::TlsAes128GcmSha256];
     let first = Arc::new(first);
-    get_ticket(&first, &Arc::new(pki.server_config(Profile::Default)));
+    get_ticket(&first, &Arc::new(pki.server_config(Profile::Compat)));
 
-    let mut cc = pki.client_config(Profile::Default);
+    let mut cc = pki.client_config(Profile::Compat);
     cc.tickets = first.tickets.clone();
     cc.common.groups = vec![NamedGroup::X25519, NamedGroup::Secp384r1];
     cc.initial_key_shares = 1;
-    let mut sc = pki.server_config(Profile::Default);
+    let mut sc = pki.server_config(Profile::Compat);
     sc.common.suites = vec![CipherSuite::TlsAes256GcmSha384];
     sc.common.groups = vec![NamedGroup::Secp384r1];
     let (cc, sc) = (Arc::new(cc), Arc::new(sc));
@@ -256,8 +256,8 @@ fn a_retry_to_another_hash_withdraws_the_ticket() {
 #[test]
 fn a_ticket_resumed_under_another_hash_is_refused() {
     let pki = Pki::new(KeyKind::EcdsaP256, NAME);
-    let cc = Arc::new(pki.client_config(Profile::Default));
-    let sc = Arc::new(pki.server_config(Profile::Default));
+    let cc = Arc::new(pki.client_config(Profile::Compat));
+    let sc = Arc::new(pki.server_config(Profile::Compat));
     get_ticket(&cc, &sc);
     let (mut c, _, mut sh) = hello_exchange(&cc, &sc);
     assert_eq!(sh.selected_psk, Some(0), "the server resumed");
@@ -443,12 +443,16 @@ fn ech_rejected_at_a_retry_still_aborts_with_retry_configs() {
 // ---------------------------------------------------------------------------
 // 0-RTT.
 
-fn early_configs(pki: &Pki) -> (ClientConfig, ServerConfig) {
-    let mut cc = pki.client_config(Profile::Default);
+fn early_configs_for(pki: &Pki, profile: Profile) -> (ClientConfig, ServerConfig) {
+    let mut cc = pki.client_config(profile);
     cc.early_data = true;
-    let mut sc = pki.server_config(Profile::Default);
+    let mut sc = pki.server_config(profile);
     sc.early_data = Some(EarlyDataPolicy::new(16_384));
     (cc, sc)
+}
+
+fn early_configs(pki: &Pki) -> (ClientConfig, ServerConfig) {
+    early_configs_for(pki, Profile::Default)
 }
 
 /// REQ-0RTT-001: a ticket from a session that used one ALPN protocol sends
@@ -506,7 +510,7 @@ fn early_data_to_a_server_that_does_not_resume_is_returned() {
 #[test]
 fn early_data_resumed_under_another_suite_is_returned() {
     let pki = Pki::new(KeyKind::EcdsaP256, NAME);
-    let (cc, sc) = early_configs(&pki);
+    let (cc, sc) = early_configs_for(&pki, Profile::Compat);
     let sc = Arc::new(sc);
     let mut first = cc.clone();
     first.common.suites = vec![CipherSuite::TlsAes128GcmSha256];
@@ -730,11 +734,15 @@ fn close_notify_is_sent_once_and_never_after_a_failure() {
 
 const SERVER_PARAMS: &[u8] = b"\x04\x04\x80\x10\x00\x00";
 
-fn quic_configs(pki: &Pki) -> (ClientConfig, ServerConfig) {
+fn quic_configs_for(pki: &Pki, profile: Profile) -> (ClientConfig, ServerConfig) {
     (
-        pki.client_config(Profile::Default).with_alpn(&[b"h3"]),
-        pki.server_config(Profile::Default).with_alpn(&[b"h3"]),
+        pki.client_config(profile).with_alpn(&[b"h3"]),
+        pki.server_config(profile).with_alpn(&[b"h3"]),
     )
+}
+
+fn quic_configs(pki: &Pki) -> (ClientConfig, ServerConfig) {
+    quic_configs_for(pki, Profile::Default)
 }
 
 /// Run a QUIC handshake until neither side has anything to say.
@@ -901,7 +909,7 @@ fn a_ticket_sent_to_a_client_without_a_store_is_ignored() {
 #[test]
 fn quic_early_data_ends_at_a_retry() {
     let pki = Pki::new(KeyKind::EcdsaP256, NAME);
-    let (mut cc, mut sc) = quic_configs(&pki);
+    let (mut cc, mut sc) = quic_configs_for(&pki, Profile::Compat);
     cc.early_data = true;
     cc.common.groups = vec![NamedGroup::X25519, NamedGroup::Secp384r1];
     cc.initial_key_shares = 1;
@@ -935,7 +943,7 @@ fn quic_early_data_ends_at_a_retry() {
 fn quic_early_data_accepted_without_its_ticket_or_suite_is_refused() {
     let pki = Pki::new(KeyKind::EcdsaP256, NAME);
     for other_suite in [false, true] {
-        let (mut cc, mut sc) = quic_configs(&pki);
+        let (mut cc, mut sc) = quic_configs_for(&pki, Profile::Compat);
         cc.early_data = true;
         sc.early_data = Some(EarlyDataPolicy::new(16_384));
         let mut first = cc.clone();
@@ -952,7 +960,7 @@ fn quic_early_data_accepted_without_its_ticket_or_suite_is_refused() {
         let server = if other_suite {
             sc
         } else {
-            let mut fresh = pki.server_config(Profile::Default).with_alpn(&[b"h3"]);
+            let mut fresh = pki.server_config(Profile::Compat).with_alpn(&[b"h3"]);
             fresh.early_data = Some(EarlyDataPolicy::new(16_384));
             fresh
         };

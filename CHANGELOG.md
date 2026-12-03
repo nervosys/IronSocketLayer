@@ -5,6 +5,38 @@ versions may change the API.
 
 ## Unreleased
 
+- **Breaking: `profile:default` is now CNSA first, post-quantum fallback**
+  (owner decision D5, 2026-12-03; NSA CSA PP-26-4956). What changed when you
+  choose no profile:
+  - Key exchange: SecP384r1MLKEM1024 first, X25519MLKEM768 second. X25519,
+    P-384 and P-256 alone are gone: a peer offering only classical groups is
+    refused (it used to be accepted and reported as not post-quantum).
+  - Suites: TLS_AES_256_GCM_SHA384 first, TLS_CHACHA20_POLY1305_SHA256
+    second. TLS_AES_128_GCM_SHA256 is gone: a peer that offers only it is
+    refused.
+  - Signature schemes: ECDSA P-384 and ML-DSA-87 first. The classical peer
+    schemes (ECDSA P-256, Ed25519, RSA) are still verified, because the
+    public web PKI is classical; each acceptance is in the new `cnsaDiagnostic`
+    member of the session report (`SessionReport::cnsa_diagnostic`), with the
+    reason CNSA 2.0 was not reached and a recommendation. `isl probe` grades
+    against it (`cnsa-first-fallback`, `diagnostic`). `isl check-config` and
+    `isl serve` stand-in identities are ECDSA P-384.
+  - The client sends two key shares (both hybrids), so a fallback peer costs
+    no round trip. The fixed-capacity engine needs `private_key` 5648 and
+    `public_key` 2881 bytes for them (was 3234 and 1665), or set
+    `initial_key_shares = 1`.
+  - **How to opt back:** `Profile::Compat` (`profile:compat`, `--profile
+    compat`) is the old default exactly: X25519MLKEM768, X25519, P-384, P-256,
+    AES-128 kept. It is a deliberate downgrade. Explicit configuration keeps
+    working: any profile you choose, and groups, suites or schemes you set on
+    a non-exclusive profile, behave as before. The exclusive `profile:cnsa-2`
+    is unchanged except as below.
+- ECH GREASE is off under the CNSA profiles and cannot be turned on there
+  (`error:invalid-config`); GREASE would put HPKE over X25519 on the wire,
+  outside the profile. Off is the profile's setting, not a relaxation. The
+  default profile still sends GREASE.
+- `isl-ontology`: `cnsa::diagnose`, the shared diagnosis; `profile:compat`.
+- README: Defaults and Recommended deployment sections.
 - Added `profile:post-quantum-hybrid`, the strict profile for TLS 1.3 and QUIC
   deployments that require hybrid key exchange (RFC 10024). It prefers
   SecP384r1MLKEM1024, keeps X25519MLKEM768 and SecP256r1MLKEM768 for
