@@ -29,7 +29,7 @@ groups in this order:
 2. X25519MLKEM768 and SecP256r1MLKEM768 (category 3), kept for
    interoperability with peers that have not deployed the category-5 group.
 
-CIRG recommends the highest security level each application can carry, so use
+CIRG recommends "the highest security level each application can support", so use
 the profile as is where both ends can afford the larger key shares (about 1.7
 KB each way for the category-5 group), and set the group list on both ends to
 SecP384r1MLKEM1024 only where the peer set requires category 5. Leave
@@ -48,9 +48,10 @@ What the profile enforces, each with a test (REQ-CFG-011):
   exchange.
 - There is no TLS 1.2 fallback in this library.
 
-`intent:harvest-now-decrypt-later` selects this profile, because a
-lattice-only group is no longer the recommendation for long-lived
-confidentiality. `intent:national-security-system` stays on `profile:cnsa-2`,
+`intent:harvest-now-decrypt-later` selects this profile, because after the
+2026-11-30 module-lattice result this project chose not to rest long-lived
+confidentiality on a lattice-only group; CIRG encourages "hybrids that combine
+schemes based on different mathematical foundations". `intent:national-security-system` stays on `profile:cnsa-2`,
 because CNSA 2.0 names ML-KEM-1024. A deployment that wants the hybrid instead
 uses `profile:post-quantum-hybrid`; its category-5 group SecP384r1MLKEM1024 is
 ML-KEM-1024 plus P-384, but that is a different profile, not CNSA 2.0
@@ -81,10 +82,12 @@ inventorying TLS deployments for migration.
   Post-Quantum"** (2026-12-01), the companion advisory. It has not been read
   for this repository, so no requirement is attributed to it.
   <!-- TODO(advisory-csa): map its specific actions to profiles and intents once the owner supplies the PDF. -->
-- **ONCD/NSA/CISA joint statement, 2026-12-02.** It reports recent discoveries
-  affecting some cryptographic systems in use, judges they do not present an
-  immediate and widespread threat, and urges industry and government to
-  expeditiously upgrade. It adds no known obligation; the hybrid profile and
+- **ONCD/NSA/CISA joint statement, 2026-12-02.** It assesses that "recent SI
+  advances do not present an immediate and widespread threat to that
+  cryptography", and calls on industry and the government "to expeditiously
+  upgrade our digital infrastructure". The disclosure of "recent discoveries
+  that impact the security of some cryptographic systems currently in use" is
+  in NSA's press release, above, not in this statement. It adds no known obligation; the hybrid profile and
   algorithm-agile configuration are how this library supports the upgrade.
 - **CISA alert, 2026-11-30**, ["Defending Against Malicious Use of Agentic
   Offensive Frameworks"](https://www.cisa.gov/news-events/alerts/2026/11/30/defending-against-malicious-use-agentic-offensive-frameworks).
