@@ -142,6 +142,12 @@ pub fn tools() -> Vec<Tool> {
             call: |_| ops::capabilities(),
         },
         Tool {
+            name: "crypto_inventory",
+            description: "A CBOM-like inventory of every algorithm this build can negotiate (suites, groups, signature schemes), each with its FIPS and post-quantum standing, where it stands against NSA CSA PP-26-4956's CNSA 2.0 and CNSA 1.0 tables, whether it is a lattice algorithm alone, the IronCrypto primitives beneath it and the profiles that offer it, plus cryptography used outside negotiation. Not a CycloneDX document and not a validation.",
+            schema: || schema(vec![], &[]),
+            call: |_| ops::inventory(),
+        },
+        Tool {
             name: "inspect_certificate",
             description: "Parse PEM certificates (no network): subject and issuer names, DNS and IP names, validity and seconds left, CA flag, key and signature scheme, and spkiSha256 (the SHA-256 of the SubjectPublicKeyInfo, what a key pin is made of).",
             schema: || schema(vec![("pem", string_prop("One or more PEM CERTIFICATE blocks, at most 256 KiB."))], &["pem"]),
@@ -186,7 +192,7 @@ pub fn tools() -> Vec<Tool> {
 pub fn extra_tools() -> Vec<Tool> {
     vec![Tool {
         name: "tls_probe",
-        description: "Open a real TLS 1.3 connection to host[:port] with IronSocketLayer, verify the server against the system trust store, and return the session report: version, suite, key-exchange group, signature scheme, peer certificate facts, the security properties that hold (post-quantum key exchange, forward secrecy, ...), FIPS indicators and an event trail. On failure the report carries the error id with its meaning and recovery steps. Makes a network connection; loopback, private and link-local addresses are refused unless the operator sets ISL_MCP_ALLOW_PRIVATE=1.",
+        description: "Open a real TLS 1.3 connection to host[:port] with IronSocketLayer, verify the server against the system trust store, and return the session report: version, suite, key-exchange group, signature scheme, peer certificate facts, the security properties that hold (post-quantum key exchange, forward secrecy, ...), FIPS indicators, an event trail, and `cnsa`: each negotiated algorithm flagged against NSA CSA PP-26-4956's CNSA tables and the national-security profile profile:cnsa-2, with a verdict. On failure the report carries the error id with its meaning and recovery steps. Makes a network connection; loopback, private and link-local addresses are refused unless the operator sets ISL_MCP_ALLOW_PRIVATE=1.",
         schema: || {
             schema(
                 vec![
@@ -516,6 +522,7 @@ mod tests {
             "explain_error",
             "profiles",
             "capabilities",
+            "crypto_inventory",
             "selftest",
         ] {
             assert!(names.contains(&want), "{want} missing");
@@ -626,6 +633,7 @@ mod tests {
             ("explain_error", Json::object([("id", Json::str("decode"))])),
             ("profiles", Json::object([])),
             ("capabilities", Json::object([])),
+            ("crypto_inventory", Json::object([])),
         ] {
             walk(&body(&call(name, args)), name, &mut bad);
         }

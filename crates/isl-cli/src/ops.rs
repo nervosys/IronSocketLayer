@@ -191,6 +191,131 @@ pub fn capabilities() -> Result<Json, String> {
     ]))
 }
 
+/// `inventory`: a CBOM-like list of every algorithm this build can
+/// negotiate, and where. NSA CSA PP-26-4956 action 1 asks operators to
+/// "Record which algorithms each system uses for key establishment,
+/// signatures, and certificates"; this is the library's part of that record,
+/// to be joined with what a deployment configures. It is not a CycloneDX
+/// document.
+///
+/// One entry per implemented suite, group and signature scheme: its code
+/// point, FIPS standing, post-quantum standing and strength, its standing
+/// against the CSA's appendix tables (`cnsa`, see `isl_ontology::cnsa`),
+/// whether it is a lattice algorithm alone, the IronCrypto primitives it is
+/// built on, and the profiles that offer it. `otherUses` lists the
+/// cryptography the library uses outside negotiation.
+pub fn inventory() -> Result<Json, String> {
+    use isl_ontology::cnsa;
+    let algorithms: Vec<Json> = isl_ontology::all()
+        .filter(|e| {
+            matches!(
+                e.kind,
+                Kind::CipherSuite | Kind::NamedGroup | Kind::SignatureScheme
+            ) && e.status == ImplStatus::Implemented
+        })
+        .map(|e| {
+            let profiles: Vec<Json> = isl_ontology::PROFILES
+                .iter()
+                .filter(|p| {
+                    p.status == isl_ontology::ProfileStatus::Available
+                        && (p.suites.contains(&e.id)
+                            || p.groups.contains(&e.id)
+                            || p.sigschemes.contains(&e.id))
+                })
+                .map(|p| Json::str(p.id))
+                .collect();
+            let usage = match e.kind {
+                Kind::CipherSuite => "record-protection-and-key-schedule",
+                Kind::NamedGroup => "key-establishment",
+                _ if e
+                    .constraints
+                    .iter()
+                    .any(|c| c.id == "certificates-only" || c.id == "never-use") =>
+                {
+                    "certificate-signatures"
+                }
+                _ => "handshake-and-certificate-signatures",
+            };
+            Json::object([
+                ("id", Json::str(e.id)),
+                ("name", Json::str(e.name)),
+                ("kind", Json::str(e.kind.id())),
+                ("code", Json::str(format!("0x{:04x}", e.code))),
+                ("usage", Json::str(usage)),
+                ("fipsStatus", Json::str(e.fips.id())),
+                ("postQuantum", Json::Bool(e.post_quantum)),
+                (
+                    "strength",
+                    Json::object([
+                        ("classicalBits", Json::num(e.strength.classical)),
+                        ("quantumBits", Json::num(e.strength.quantum)),
+                    ]),
+                ),
+                ("cnsa", Json::str(cnsa::status(e.id).id())),
+                ("latticeAlone", Json::Bool(cnsa::lattice_alone(e.id))),
+                (
+                    "inNationalSecurityProfile",
+                    Json::Bool(cnsa::in_profile(e.id)),
+                ),
+                ("primitives", built_on(e.edges)),
+                ("profiles", Json::Array(profiles)),
+                (
+                    "standards",
+                    Json::Array(e.standards.iter().map(|s| Json::str(*s)).collect()),
+                ),
+            ])
+        })
+        .collect();
+    let ech = isl_ontology::get("ext:encrypted-client-hello");
+    let other = Json::Array(vec![
+        Json::object([
+            ("id", Json::str("ext:encrypted-client-hello")),
+            ("usage", Json::str("Encrypted Client Hello: HPKE with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, and the AEAD the server's configuration names (AES-128-GCM, AES-256-GCM or ChaCha20-Poly1305). Refused under the CNSA profiles.")),
+            ("status", Json::str(ech.map(|e| e.status.id()).unwrap_or("unknown"))),
+            ("primitives", built_on(ech.map(|e| e.edges).unwrap_or(&[]))),
+            ("cnsa", Json::str(cnsa::Status::NotListed.id())),
+        ]),
+        Json::object([
+            ("id", Json::str("session-tickets")),
+            ("usage", Json::str("A server's resumption tickets are sealed with AES-256-GCM under a key held by the server.")),
+            ("status", Json::str("implemented")),
+            ("primitives", strs(&["ic:aes-256-gcm"])),
+            ("cnsa", Json::str(cnsa::Status::Cnsa2.id())),
+        ]),
+        Json::object([
+            ("id", Json::str("spki-pins")),
+            ("usage", Json::str("A pinned peer is identified by the SHA-256 digest of its SubjectPublicKeyInfo; this identifies a key and signs nothing.")),
+            ("status", Json::str("implemented")),
+            ("primitives", strs(&["ic:sha2-256"])),
+            ("cnsa", Json::str(cnsa::Status::NotListed.id())),
+        ]),
+    ]);
+    Ok(Json::object([
+        ("format", Json::str("isl-crypto-inventory")),
+        ("formatVersion", Json::num(1)),
+        ("component", Json::str("ironsocketlayer")),
+        ("version", Json::str(isl_ontology::VERSION)),
+        ("cryptographyFrom", Json::str("IronCrypto")),
+        ("validated", Json::Bool(false)),
+        ("cnsaSource", Json::str(cnsa::SOURCE)),
+        ("nationalSecurityProfile", Json::str(cnsa::PROFILE)),
+        ("algorithms", Json::Array(algorithms)),
+        ("otherUses", other),
+        ("note", Json::str("CBOM-like, not a CycloneDX document. It describes what this build of the library can negotiate, not what a deployment negotiates: join it with the deployment's configured profile and with `isl probe` results. \"cnsa\" says where an algorithm stands against the appendix tables of NSA CSA PP-26-4956; it is not a validation, and nothing here is CMVP validated.")),
+    ]))
+}
+
+/// The IronCrypto primitives an entry is built on.
+fn built_on(edges: &[isl_ontology::Edge]) -> Json {
+    Json::Array(
+        edges
+            .iter()
+            .filter(|e| e.relation == isl_ontology::Relation::BuiltOn)
+            .map(|e| Json::str(e.target))
+            .collect(),
+    )
+}
+
 /// `selftest`: run IronCrypto's pre-operational self-tests.
 pub fn selftest() -> Result<Json, String> {
     match ic_fips::initialize() {
@@ -236,6 +361,61 @@ mod tests {
             Some("profile:dal-a")
         );
         assert!(resolve_id("nonsense").is_none());
+    }
+
+    /// The inventory lists every implemented negotiable algorithm once, with
+    /// its CNSA standing and the profiles offering it, and says it is not a
+    /// validation. Only the national-security profile's three algorithms are
+    /// in that profile, and none of its entries is lattice-alone.
+    #[test]
+    fn the_inventory_lists_every_negotiable_algorithm() {
+        let v = inventory().unwrap();
+        assert_eq!(v.get("validated").and_then(|x| x.as_bool()), Some(false));
+        let algs = v.get("algorithms").and_then(|a| a.as_array()).unwrap();
+        let implemented = isl_ontology::all()
+            .filter(|e| {
+                matches!(
+                    e.kind,
+                    Kind::CipherSuite | Kind::NamedGroup | Kind::SignatureScheme
+                ) && e.status == ImplStatus::Implemented
+            })
+            .count();
+        assert_eq!(algs.len(), implemented);
+        let field = |a: &Json, k: &str| a.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let mut in_profile: Vec<String> = algs
+            .iter()
+            .filter(|a| a.get("inNationalSecurityProfile").and_then(|x| x.as_bool()) == Some(true))
+            .map(|a| field(a, "id"))
+            .collect();
+        in_profile.sort();
+        assert_eq!(
+            in_profile,
+            [
+                "group:secp384r1mlkem1024",
+                "sigscheme:ecdsa-secp384r1-sha384",
+                "suite:tls-aes-256-gcm-sha384"
+            ]
+        );
+        for a in algs {
+            let profiles = a.get("profiles").and_then(|x| x.as_array()).unwrap();
+            if a.get("latticeAlone").and_then(|x| x.as_bool()) == Some(true)
+                && field(a, "kind") == "named-group"
+            {
+                assert!(
+                    profiles.is_empty(),
+                    "{} is offered by a profile",
+                    field(a, "id")
+                );
+            }
+            assert!(!field(a, "cnsa").is_empty());
+        }
+        let hybrid = algs
+            .iter()
+            .find(|a| field(a, "id") == "group:secp384r1mlkem1024")
+            .unwrap();
+        assert_eq!(field(hybrid, "cnsa"), "cnsa-2-hybrid");
+        assert!(hybrid.to_string().contains("ic:ml-kem-1024"));
+        assert!(hybrid.to_string().contains("profile:cnsa-2"));
     }
 
     #[test]

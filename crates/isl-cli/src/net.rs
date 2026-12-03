@@ -274,7 +274,132 @@ pub fn tls_probe(
             }
         }
     }
+    let assessment = cnsa_assessment(&report);
+    if let Json::Object(map) = &mut report {
+        map.insert("cnsa".into(), assessment);
+    }
     Ok(report)
+}
+
+/// The fields of a session report that name an algorithm, in the order an
+/// assessment lists them.
+const ASSESSED: &[&str] = &[
+    "cipherSuite",
+    "keyExchangeGroup",
+    "peerSignatureScheme",
+    "peerKey",
+];
+
+/// Where a probed session's algorithms stand: each against the appendix
+/// tables of NSA CSA PP-26-4956 and against the national-security profile,
+/// `profile:cnsa-2`. A building block for the CSA's action 6, "Deploy live
+/// traffic detection tuned to identify weak, legacy cryptography still in
+/// use": it says what one endpoint negotiated with this probe's offer, not
+/// everything the endpoint would accept.
+///
+/// `verdict` is `national-security-profile` when every algorithm is one
+/// the profile allows; `cnsa-listed` when each is in Table I or II but some
+/// fall outside the profile (classical P-384 alone, the CSA's CNSA 1.0
+/// interim, or ML-KEM-1024 or ML-DSA-87 alone, which the profile refuses);
+/// `weak` when any is in neither table; `no-session` when the handshake did
+/// not get far enough to say.
+pub fn cnsa_assessment(report: &Json) -> Json {
+    use isl_ontology::cnsa;
+    let mut out: Vec<(String, Json)> = vec![
+        ("assessedAgainst".into(), Json::str(cnsa::PROFILE)),
+        ("source".into(), Json::str(cnsa::SOURCE)),
+    ];
+    let mut findings = Vec::new();
+    let (mut complete, mut all_in, mut all_listed, mut lattice_alone) = (true, true, true, false);
+    // RSA is listed with a 3072-bit modulus at least, which is 128 bits of
+    // classical strength: judge it by the weakest key on the peer's chain.
+    let rsa_ok = report
+        .get("peerChainMinClassicalBits")
+        .and_then(|v| v.as_i64())
+        .is_some_and(|b| b >= 128);
+    for field in ASSESSED {
+        let Some(Json::String(id)) = report.get(field) else {
+            complete = false;
+            out.push(((*field).into(), Json::Null));
+            continue;
+        };
+        let mut status = cnsa::status(id);
+        if status == cnsa::Status::Cnsa1IfRsa3072 {
+            status = if rsa_ok {
+                cnsa::Status::Cnsa1
+            } else {
+                cnsa::Status::NotListed
+            };
+        }
+        let inside = cnsa::in_profile(id);
+        let alone = cnsa::lattice_alone(id);
+        all_in &= inside;
+        all_listed &= status.listed();
+        lattice_alone |= alone;
+        if !status.listed() {
+            findings.push(Json::str(format!(
+                "{field} {id} is in neither CNSA 2.0 (Table I) nor CNSA 1.0 (Table II)"
+            )));
+        } else if alone {
+            findings.push(Json::str(format!(
+                "{field} {id} is a lattice algorithm alone, which {} refuses",
+                cnsa::PROFILE
+            )));
+        } else if !inside {
+            findings.push(Json::str(format!(
+                "{field} {id} is listed ({}) but outside {}",
+                status.id(),
+                cnsa::PROFILE
+            )));
+        }
+        let mut item = vec![
+            ("id", Json::str(id.as_str())),
+            ("status", Json::str(status.id())),
+            ("inProfile", Json::Bool(inside)),
+            ("latticeAlone", Json::Bool(alone)),
+        ];
+        if let Some(e) = isl_ontology::get(id) {
+            item.push(("postQuantum", Json::Bool(e.post_quantum)));
+        }
+        out.push((
+            (*field).into(),
+            Json::Object(item.into_iter().map(|(k, v)| (k.to_string(), v)).collect()),
+        ));
+    }
+    let verdict = if !complete {
+        "no-session"
+    } else if all_in {
+        "national-security-profile"
+    } else if all_listed {
+        "cnsa-listed"
+    } else {
+        "weak"
+    };
+    out.push(("verdict".into(), Json::str(verdict)));
+    out.push(("latticeAlone".into(), Json::Bool(lattice_alone)));
+    out.push(("findings".into(), Json::Array(findings)));
+    Json::Object(out.into_iter().collect())
+}
+
+/// `isl probe` over several targets: one result each, in order, with the
+/// same fields (and `cnsa` assessment) as a single probe. A target that
+/// cannot be reached at all is an object with `target` and `error`.
+pub fn tls_probe_batch(
+    targets: &[&str],
+    profile: Option<&str>,
+    alpn: Option<&str>,
+    ech: bool,
+) -> Json {
+    Json::Array(
+        targets
+            .iter()
+            .map(|t| {
+                tls_probe(t, profile, alpn, ech, true).unwrap_or_else(|e| {
+                    Json::object([("target", Json::str(*t)), ("error", Json::str(e))])
+                })
+            })
+            .collect(),
+    )
 }
 
 /// A restrictive profile refused for want of common parameters invites a
@@ -462,6 +587,103 @@ fn serve_connection(sock: TcpStream, config: &Arc<ServerConfig>, http: bool) {
 
 #[cfg(test)]
 mod tests {
+    /// ISL-5a: a session is flagged algorithm by algorithm against the CSA's
+    /// tables and the national-security profile, with a verdict an operator
+    /// can filter on.
+    #[test]
+    fn sessions_are_flagged_against_the_cnsa_tables_and_profile() {
+        let report = |suite: &str, group: &str, sig: &str, key: &str, bits: i64| {
+            let mut m = std::collections::BTreeMap::new();
+            for (k, v) in [
+                ("cipherSuite", suite),
+                ("keyExchangeGroup", group),
+                ("peerSignatureScheme", sig),
+                ("peerKey", key),
+            ] {
+                if !v.is_empty() {
+                    m.insert(k.to_string(), Json::str(v));
+                }
+            }
+            m.insert("peerChainMinClassicalBits".into(), Json::num(bits as f64));
+            Json::Object(m)
+        };
+        let verdict = |j: &Json| {
+            j.get("verdict")
+                .and_then(|v| v.as_str())
+                .unwrap()
+                .to_string()
+        };
+        let findings = |j: &Json| j.get("findings").and_then(|v| v.as_array()).unwrap().len();
+
+        let nss = cnsa_assessment(&report(
+            "suite:tls-aes-256-gcm-sha384",
+            "group:secp384r1mlkem1024",
+            "sigscheme:ecdsa-secp384r1-sha384",
+            "key:ecdsa-p384",
+            192,
+        ));
+        assert_eq!(verdict(&nss), "national-security-profile", "{nss}");
+        assert_eq!(findings(&nss), 0);
+        assert_eq!(
+            nss.get("keyExchangeGroup")
+                .and_then(|g| g.get("status"))
+                .and_then(|s| s.as_str()),
+            Some("cnsa-2-hybrid")
+        );
+
+        // CNSA 1.0 alone: listed, the CSA's interim, outside the profile.
+        let interim = cnsa_assessment(&report(
+            "suite:tls-aes-256-gcm-sha384",
+            "group:secp384r1",
+            "sigscheme:ecdsa-secp384r1-sha384",
+            "key:ecdsa-p384",
+            192,
+        ));
+        assert_eq!(verdict(&interim), "cnsa-listed");
+        assert_eq!(findings(&interim), 1);
+
+        // Lattice algorithms alone are listed but refused by the profile.
+        let alone = cnsa_assessment(&report(
+            "suite:tls-aes-256-gcm-sha384",
+            "group:mlkem1024",
+            "sigscheme:mldsa87",
+            "key:ml-dsa-87",
+            256,
+        ));
+        assert_eq!(verdict(&alone), "cnsa-listed");
+        assert_eq!(
+            alone.get("latticeAlone").and_then(|v| v.as_bool()),
+            Some(true)
+        );
+
+        // A typical Internet session: weak by the tables, on every count.
+        let web = cnsa_assessment(&report(
+            "suite:tls-aes-128-gcm-sha256",
+            "group:x25519mlkem768",
+            "sigscheme:ecdsa-secp256r1-sha256",
+            "key:ecdsa-p256",
+            128,
+        ));
+        assert_eq!(verdict(&web), "weak");
+        assert_eq!(findings(&web), 4);
+
+        // RSA with SHA-384 is listed only with a modulus of 3072 bits or more.
+        for (bits, want) in [(112, "weak"), (128, "cnsa-listed")] {
+            let rsa = cnsa_assessment(&report(
+                "suite:tls-aes-256-gcm-sha384",
+                "group:secp384r1",
+                "sigscheme:rsa-pss-rsae-sha384",
+                "key:rsa",
+                bits,
+            ));
+            assert_eq!(verdict(&rsa), want, "{bits}: {rsa}");
+        }
+
+        // A handshake that did not complete says so rather than guess.
+        let failed = cnsa_assessment(&report("", "", "", "", 0));
+        assert_eq!(verdict(&failed), "no-session");
+    }
+
     #[test]
     fn a_refused_restrictive_profile_warns_against_downgrading() {
         use ironsocketlayer::ErrorKind;

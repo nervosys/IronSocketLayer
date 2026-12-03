@@ -27,7 +27,8 @@ USAGE:
     isl profiles [--json]
     isl capabilities [--json]
     isl selftest [--json]
-    isl probe <host[:port]> [--profile <p>] [--alpn h2,http/1.1] [--ech] [--json]
+    isl probe <host[:port]>... [--profile <p>] [--alpn h2,http/1.1] [--ech] [--json]
+    isl inventory [--json]
     isl serve --cert <chain.pem> --key <pkcs8.pem> [--bind 127.0.0.1] [--port 8443] [--profile <p>] [--alpn ..] [--once] [--http]
     isl inspect <cert.pem> [--json]
     isl verify <chain.pem> --roots <roots.pem> [--name <host>] [--client] [--json]
@@ -290,6 +291,70 @@ fn render_recommendation(r: &Json) {
     }
 }
 
+/// One probe result for people: the session, its CNSA assessment, and the
+/// diagnosis when it failed.
+fn render_probe(v: &Json) {
+    println!("{} {}", s(v, "target"), s(v, "state"));
+    for k in [
+        "ech",
+        "revocation",
+        "version",
+        "cipherSuite",
+        "keyExchangeGroup",
+        "peerSignatureScheme",
+        "peerKey",
+        "peerSubjectCommonName",
+        "alpn",
+        "alertSent",
+        "alertReceived",
+        "alertReceivedMeaning",
+    ] {
+        if let Some(Json::String(x)) = v.get(k) {
+            // Peer-supplied text (a certificate's common name)
+            // must not reach the terminal as control sequences.
+            let x: String = x
+                .chars()
+                .map(|c| if c.is_control() { '?' } else { c })
+                .collect();
+            println!("  {k:<22} {x}");
+        }
+    }
+    let names: String = str_list(v, "peerNames")
+        .chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect();
+    if !names.is_empty() {
+        println!("  peerNames              {names}");
+    }
+    println!("  properties             {}", str_list(v, "properties"));
+    if let Some(Json::String(e)) = v.get("error") {
+        println!(
+            "
+failed: {e} ({})",
+            s(v, "errorContext")
+        );
+        println!("meaning: {}", s(v, "meaning"));
+        println!("action:  {}", s(v, "action"));
+        if let Some(Json::String(h)) = v.get("hint") {
+            println!("note:    {h}");
+        }
+        println!("recovery:");
+        for step in arr(v, "recovery") {
+            println!("  - {}", step.as_str().unwrap_or(""));
+        }
+    }
+    if let Some(c) = v.get("cnsa") {
+        println!(
+            "  cnsa                   {} (against {})",
+            s(c, "verdict"),
+            s(c, "assessedAgainst")
+        );
+        for f in arr(c, "findings") {
+            println!("    - {}", clean(f.as_str().unwrap_or("")));
+        }
+    }
+}
+
 fn emit(result: Result<Json, String>, json: bool, render: impl FnOnce(&Json)) -> ExitCode {
     match result {
         Ok(v) => {
@@ -411,6 +476,28 @@ fn run(args: Args) -> ExitCode {
             println!("\nFIPS validated: no. {}", s(v, "fipsValidationStatement"));
             println!("\nDO-178C certified: no. {}", s(v, "do178cStatement"));
         }),
+        (Some("inventory"), _) => emit(ops::inventory(), json, |v| {
+            println!(
+                "{} {} crypto inventory (validated: {})",
+                s(v, "component"),
+                s(v, "version"),
+                b(v, "validated")
+            );
+            for a in arr(v, "algorithms") {
+                println!(
+                    "  {:<38} {:<18} {:<13} {:<20} {}",
+                    s(a, "id"),
+                    s(a, "cnsa"),
+                    s(a, "fipsStatus"),
+                    str_list(a, "primitives"),
+                    str_list(a, "profiles")
+                );
+            }
+            for u in arr(v, "otherUses") {
+                println!("  {:<38} {}", s(u, "id"), str_list(u, "primitives"));
+            }
+            println!("\n{}", s(v, "note"));
+        }),
         (Some("selftest"), _) => emit(ops::selftest(), json, |v| {
             for o in arr(v, "outcomes") {
                 println!(
@@ -428,67 +515,39 @@ fn run(args: Args) -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        (Some("probe"), Some(target)) => {
+        (Some("probe"), Some(_)) => {
             // The command line is the operator's own: any target is allowed.
+            let targets: Vec<&str> = args.positional[1..].iter().map(String::as_str).collect();
+            if targets.len() > 1 {
+                // Batch: one result per target, each with its CNSA assessment.
+                let all = net::tls_probe_batch(
+                    &targets,
+                    args.option("profile"),
+                    args.option("alpn"),
+                    args.flag("ech"),
+                );
+                let failed = all
+                    .as_array()
+                    .unwrap_or(&[])
+                    .iter()
+                    .any(|v| v.get("error").is_some_and(|e| !matches!(e, Json::Null)));
+                let code = emit(Ok(all), json, |v| {
+                    for r in v.as_array().unwrap_or(&[]) {
+                        render_probe(r);
+                        println!();
+                    }
+                });
+                return if failed { ExitCode::FAILURE } else { code };
+            }
             let r = net::tls_probe(
-                target,
+                targets[0],
                 args.option("profile"),
                 args.option("alpn"),
                 args.flag("ech"),
                 true,
             );
             let failed = matches!(&r, Ok(v) if v.get("error").map(|e| !matches!(e, Json::Null)).unwrap_or(false));
-            let code = emit(r, json, |v| {
-                println!("{} {}", s(v, "target"), s(v, "state"));
-                for k in [
-                    "ech",
-                    "revocation",
-                    "version",
-                    "cipherSuite",
-                    "keyExchangeGroup",
-                    "peerSignatureScheme",
-                    "peerKey",
-                    "peerSubjectCommonName",
-                    "alpn",
-                    "alertSent",
-                    "alertReceived",
-                    "alertReceivedMeaning",
-                ] {
-                    if let Some(Json::String(x)) = v.get(k) {
-                        // Peer-supplied text (a certificate's common name)
-                        // must not reach the terminal as control sequences.
-                        let x: String = x
-                            .chars()
-                            .map(|c| if c.is_control() { '?' } else { c })
-                            .collect();
-                        println!("  {k:<22} {x}");
-                    }
-                }
-                let names: String = str_list(v, "peerNames")
-                    .chars()
-                    .map(|c| if c.is_control() { '?' } else { c })
-                    .collect();
-                if !names.is_empty() {
-                    println!("  peerNames              {names}");
-                }
-                println!("  properties             {}", str_list(v, "properties"));
-                if let Some(Json::String(e)) = v.get("error") {
-                    println!(
-                        "
-failed: {e} ({})",
-                        s(v, "errorContext")
-                    );
-                    println!("meaning: {}", s(v, "meaning"));
-                    println!("action:  {}", s(v, "action"));
-                    if let Some(Json::String(h)) = v.get("hint") {
-                        println!("note:    {h}");
-                    }
-                    println!("recovery:");
-                    for step in arr(v, "recovery") {
-                        println!("  - {}", step.as_str().unwrap_or(""));
-                    }
-                }
-            });
+            let code = emit(r, json, render_probe);
             if failed {
                 ExitCode::FAILURE
             } else {
