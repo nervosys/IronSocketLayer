@@ -299,11 +299,27 @@ mod tests {
     }
 
     /// Long-lived confidentiality gets the strict hybrid profile, not a
-    /// lattice-only group (2026-11-30 module-lattice result; CIRG recommends
-    /// hybrids).
+    /// lattice-only group (the 2026-11-30 module-lattice result: Anthropic's
+    /// lattice paper, see SECURITY.md; CIRG recommends hybrids). Under
+    /// `--cfg ic_approved_only` that profile is unavailable, and the answer
+    /// is a refusal naming it, never a substitute.
     #[test]
     fn harvest_now_decrypt_later_gets_the_strict_hybrid_profile() {
-        let r = recommend("intent:harvest-now-decrypt-later", &Policy::default()).unwrap();
+        let r = recommend("intent:harvest-now-decrypt-later", &Policy::default());
+        if cfg!(ic_approved_only) {
+            assert!(
+                matches!(
+                    r,
+                    Err(NoRecommendation::Unavailable {
+                        profile: "profile:post-quantum-hybrid",
+                        ..
+                    })
+                ),
+                "{r:?}"
+            );
+            return;
+        }
+        let r = r.unwrap();
         assert_eq!(r.profile.id, "profile:post-quantum-hybrid");
         assert!(r
             .profile

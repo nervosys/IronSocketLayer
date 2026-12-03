@@ -34,9 +34,11 @@ the profile as is where both ends can afford the larger key shares (about 1.7
 KB each way for the category-5 group), and set the group list on both ends to
 SecP384r1MLKEM1024 only where the peer set requires category 5. Leave
 X25519MLKEM768 in the list while any peer you must talk to lacks the larger
-group. A strict server asks a client that supports the category-5 group but
-sent another share to retry with it, so the fallback is used only when the
-peer does not offer the preferred group.
+group. The `Connection` and `QuicConnection` servers ask a client that
+supports the category-5 group but sent another share to retry with it, so
+there the fallback is used only when the peer does not offer the preferred
+group; the fixed-capacity engine (`fixed::Connection`) takes the first usable
+hybrid share.
 
 What the profile enforces, each with a test (REQ-CFG-011):
 
@@ -65,14 +67,14 @@ the hybrid profile does not require post-quantum certificates, so read
 `group` and the authentication in the `SessionReport` separately when
 inventorying TLS deployments for migration.
 
-## Advisories (2026-11-30 / 2026-12-02)
+## Advisories (2026-11-30 to 2026-12-02)
 
 - **NSA press release, 2026-12-02**, ["NSA Advises Immediate Transition to
   Post-Quantum Cryptography to Protect National Security
   Systems"](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/).
-  It tells National Security Systems owners, operators and vendors to
-  prioritize implementation of CNSA 2.0 and to inventory cryptographic
-  dependencies. This library's part: the hybrid profile above prefers the
+  It says "NSS owners and operators must prioritize implementation of
+  Commercial National Security Algorithm Suite 2.0 (CNSA 2.0)", and tells
+  organizations to "Inventory cryptographic dependencies". This library's part: the hybrid profile above prefers the
   category-5 group, `intent:national-security-system` selects `profile:cnsa-2`,
   and the `SessionReport` records the negotiated group and suite for
   inventory. Conformance to an algorithm suite is not a validation: neither

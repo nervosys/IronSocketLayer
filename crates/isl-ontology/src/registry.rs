@@ -470,7 +470,7 @@ pub static REGISTRY: &[Entry] = &[
         standards: &["draft-ietf-tls-mlkem", "FIPS 203", "CNSA 2.0"],
         constraints: &[KEM_ENCAPS_CHECK, ONE_SHOT_EPHEMERAL],
         edges: &[built("ic:ml-kem-1024")],
-        notes: "Client share: ML-KEM-1024 ek (1568). Server share: ciphertext (1568). Not offered by profile:default or profile:post-quantum: the shares are large. profile:post-quantum-hybrid offers it first. Do not substitute ML-KEM-768 where CNSA 2.0 is required.",
+        notes: "Client share: ML-KEM-1024 ek (1568). Server share: ciphertext (1568). Not offered by profile:default, profile:post-quantum or profile:post-quantum-hybrid (which offers the SecP384r1MLKEM1024 hybrid instead); profile:cnsa-2 offers it. Do not substitute ML-KEM-768 where CNSA 2.0 is required.",
         ..Entry::BASE
     },
     Entry {
