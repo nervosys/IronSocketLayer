@@ -484,7 +484,13 @@ impl ServerHs {
                     .common
                     .certificate_policies
                     .options(&mut names)?;
-                let report = x509::verify_chain(leaf, &inter, roots, &opts)?;
+                let report = crate::policy::verify_chain(
+                    self.config.common.profile,
+                    leaf,
+                    &inter,
+                    roots,
+                    &opts,
+                )?;
                 conn::note_crl(core, report.crl_checked);
                 core.report.peer_policy = Some(report.policy);
                 !report.schemes.is_empty()
@@ -671,19 +677,51 @@ impl ServerHs {
         Ok(fresh)
     }
 
-    fn choose_suite(&self, ch: &ClientHello) -> Result<CipherSuite> {
+    /// The hash of the first ticket of ours the client offers that
+    /// [`Self::try_resume`] could accept, before the binder: current, for
+    /// this name, meeting the client-authentication requirement, with
+    /// psk_dhe_ke offered.
+    fn resumable_ticket_hash(&self, ch: &ClientHello, now: u64) -> Option<crate::crypto::HashAlg> {
+        let keys = self.config.tickets.as_ref()?;
+        if !ch.psk_modes.contains(&PSK_DHE_KE) {
+            return None;
+        }
+        let sni = ch.server_name.as_deref().unwrap_or("");
+        let requires_client_cert = matches!(self.config.client_auth, ClientAuth::Required(_));
+        ch.psk.as_ref()?.identities.iter().find_map(|id| {
+            let state = keys.open(&id.identity)?;
+            let current = now >= state.created.saturating_sub(60)
+                && now < state.created.saturating_add(u64::from(state.lifetime));
+            if !current
+                || state.server_name != sni
+                || (requires_client_cert && !state.client_authenticated)
+            {
+                return None;
+            }
+            suite_params(state.suite).map(|(_, h)| h)
+        })
+    }
+
+    fn choose_suite(&self, ch: &ClientHello, now: u64) -> Result<CipherSuite> {
         let mut ours = self.config.common.suites.clone();
         // A client offering one of our external PSKs gets a suite with that
-        // PSK's hash, if one is possible.
-        let psk_hash = ch.psk.as_ref().and_then(|o| {
-            o.identities.iter().find_map(|id| {
-                self.config
-                    .external_psks
-                    .iter()
-                    .find(|p| p.identity == id.identity)
-                    .map(|p| p.hash)
+        // PSK's hash, if one is possible. REQ-PSK-005: so does a client
+        // offering a ticket of ours, so that a ticket issued under a suite
+        // whose hash is not that of our first choice still resumes; our
+        // order applies among the suites of that hash.
+        let psk_hash = ch
+            .psk
+            .as_ref()
+            .and_then(|o| {
+                o.identities.iter().find_map(|id| {
+                    self.config
+                        .external_psks
+                        .iter()
+                        .find(|p| p.identity == id.identity)
+                        .map(|p| p.hash)
+                })
             })
-        });
+            .or_else(|| self.resumable_ticket_hash(ch, now));
         if let Some(h) = psk_hash {
             let fits: Vec<CipherSuite> = ours
                 .iter()
@@ -863,7 +901,7 @@ impl ServerHs {
         }
         let suite = match (self.retried, core.suite) {
             (true, Some(s)) => s,
-            _ => self.choose_suite(&ch)?,
+            _ => self.choose_suite(&ch, core.now())?,
         };
         let (_, hash) = suite_params(suite).ok_or(Error::new(ErrorKind::Internal, "suite"))?;
         core.report.server_name = ch.server_name.clone();
@@ -1276,7 +1314,13 @@ impl ServerHs {
                     .common
                     .certificate_policies
                     .options(&mut names)?;
-                let report = x509::verify_chain(leaf, &inter, roots, &opts)?;
+                let report = crate::policy::verify_chain(
+                    self.config.common.profile,
+                    leaf,
+                    &inter,
+                    roots,
+                    &opts,
+                )?;
                 conn::note_crl(core, report.crl_checked);
                 core.report.peer_policy = Some(report.policy);
                 self.client_pq_chain = !report.schemes.is_empty()

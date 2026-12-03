@@ -136,9 +136,13 @@ use crate::x509::RootStore;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Profile {
-    /// Modern interoperable defaults: hybrid post-quantum key exchange first.
+    /// Modern interoperable defaults for general-purpose use: hybrid
+    /// post-quantum key exchange first, AES-256 first, with classical groups
+    /// kept as the fallback so classical peers still connect. Not for a
+    /// National Security System: that is [`Self::Cnsa2`], which is exclusive.
     Default,
-    /// Post-quantum key exchange only; classical-only groups refused.
+    /// Hybrid post-quantum key exchange only (X25519MLKEM768 or
+    /// SecP256r1MLKEM768); classical-only and lattice-only groups refused.
     PostQuantum,
     /// Hybrid post-quantum key exchange only, with 0-RTT disabled.
     PostQuantumHybrid,
@@ -147,8 +151,14 @@ pub enum Profile {
     Fips140_3,
     /// CNSA 1.0: P-384 and AES-256.
     Cnsa1,
-    /// CNSA 2.0: ML-KEM-1024, ML-DSA-87 and AES-256, nothing else.
-    /// Building it fails; an agent must not substitute another profile.
+    /// The national-security profile, hybrid and exclusive (`REQ-CFG-012`):
+    /// SecP384r1MLKEM1024 (ML-KEM-1024 from CNSA 2.0 with P-384 from CNSA
+    /// 1.0, RFC 10024), TLS_AES_256_GCM_SHA384, and ECDSA P-384 with SHA-384
+    /// for every signature, handshake and certificate, nothing else. Never a
+    /// lattice algorithm alone: ML-KEM-1024 only inside the hybrid, and no
+    /// ML-DSA-87 alone. The composite ML-DSA-87 + ECDSA-P384 signature joins
+    /// the scheme list once IronCrypto has it and TLS has a code point for it
+    /// (see [`Self::schemes`]). Its id stays `profile:cnsa-2`.
     Cnsa2,
     /// A deliberately narrow profile for DO-178C DAL-A programmes: one suite,
     /// one group, one scheme, mutual authentication, FIPS gate on.
@@ -193,12 +203,10 @@ impl Profile {
         }
         use CipherSuite as C;
         match self {
-            Self::Default => &[
-                C::TlsAes128GcmSha256,
-                C::TlsAes256GcmSha384,
-                C::TlsChaCha20Poly1305Sha256,
-            ],
-            Self::PostQuantum | Self::PostQuantumHybrid => &[
+            // AES-256 first in the default too: AES-128 stays offered, so a
+            // peer that prefers it still gets it, and leading with the
+            // stronger key costs no interoperability.
+            Self::Default | Self::PostQuantum | Self::PostQuantumHybrid => &[
                 C::TlsAes256GcmSha384,
                 C::TlsChaCha20Poly1305Sha256,
                 C::TlsAes128GcmSha256,
@@ -216,8 +224,14 @@ impl Profile {
         }
         use NamedGroup as G;
         match self {
-            Self::Default => &[G::X25519MlKem768, G::X25519, G::Secp256r1, G::Secp384r1],
-            Self::PostQuantum => &[G::X25519MlKem768, G::SecP256r1MlKem768, G::MlKem768],
+            // The hybrid first, with classical fallback for classical peers.
+            // X25519 carries the second key share; P-384 is listed before
+            // P-256 because neither carries a share, so the order costs no
+            // round trip.
+            Self::Default => &[G::X25519MlKem768, G::X25519, G::Secp384r1, G::Secp256r1],
+            // No lattice-only group: ML-KEM-768 alone was dropped after the
+            // 2026-11-30 module-lattice result (rule `no-lattice-alone`).
+            Self::PostQuantum => &[G::X25519MlKem768, G::SecP256r1MlKem768],
             Self::PostQuantumHybrid => &[
                 G::SecP384r1MlKem1024,
                 G::X25519MlKem768,
@@ -230,7 +244,8 @@ impl Profile {
                 G::Secp521r1,
             ],
             Self::Cnsa1 | Self::DalA => &[G::Secp384r1],
-            Self::Cnsa2 => &[G::MlKem1024],
+            // REQ-CFG-012: the hybrid only, never ML-KEM-1024 alone.
+            Self::Cnsa2 => &[G::SecP384r1MlKem1024],
         }
     }
 
@@ -289,13 +304,25 @@ impl Profile {
                 S::RsaPkcs1Sha384,
             ],
             Self::DalA => &[S::EcdsaSecp384r1Sha384],
-            Self::Cnsa2 => &[S::MlDsa87],
+            // REQ-CFG-012: ECDSA P-384 until a composite exists, never
+            // ML-DSA-87 alone. The hook for the composite: once IronCrypto
+            // has MLDSA87-ECDSA-P384-SHA512 (draft-ietf-lamps-pq-composite-sigs)
+            // and TLS has a code point for it, add that scheme here, first;
+            // IronPKI's CNSA policy (`x509::check_cnsa_keys`) accepts its key; add it
+            // to the allow-list in `tests/cnsa_exclusive.rs`, which
+            // enumerates this list and fails on anything it does not name.
+            Self::Cnsa2 => &[S::EcdsaSecp384r1Sha384],
         }
     }
 
     /// Whether this is a CNSA profile, whose TLS profiles (RFC 9151 for
     /// CNSA 1.0, draft-becker-cnsa2-tls-profile for 2.0) forbid early data
     /// and authentication by an external PSK alone. `REQ-CFG-007`.
+    ///
+    /// A CNSA profile is also exclusive (`REQ-CFG-012`, NSA CSA PP-26-4956
+    /// action 5, "configure the product to exclusively use the approved
+    /// cryptography profile"): a configuration may narrow its suites, groups
+    /// and schemes but not add to them.
     pub const fn is_cnsa(self) -> bool {
         matches!(self, Self::Cnsa1 | Self::Cnsa2)
     }
@@ -784,6 +811,28 @@ impl Common {
                 "the post-quantum hybrid profile requires an RFC 10024 group",
             ));
         }
+        // REQ-CFG-012: a CNSA profile is exclusive. Narrowing is allowed;
+        // anything outside the profile's lists is refused here, so it can be
+        // neither offered, negotiated nor accepted on a peer's chain.
+        if self.profile.is_cnsa()
+            && (self
+                .suites
+                .iter()
+                .any(|s| !self.profile.suites().contains(s))
+                || self
+                    .groups
+                    .iter()
+                    .any(|g| !self.profile.groups().contains(g))
+                || self
+                    .schemes
+                    .iter()
+                    .any(|s| !self.profile.schemes().contains(s)))
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidConfig,
+                "a CNSA profile is exclusive: every suite, group and scheme must be one of the profile's own",
+            ));
+        }
         if self.schemes.iter().any(|s| !VERIFY_SCHEMES.contains(s)) {
             return Err(Error::new(
                 ErrorKind::InvalidConfig,
@@ -991,6 +1040,13 @@ impl ClientConfig {
                 return Err(Error::new(
                     ErrorKind::InvalidConfig,
                     "the CNSA profiles require certificate authentication, not an external PSK alone",
+                ));
+            }
+            // REQ-CFG-012: ECH's HPKE runs over X25519, outside the profile.
+            if self.ech_configs.is_some() {
+                return Err(Error::new(
+                    ErrorKind::InvalidConfig,
+                    "ECH uses HPKE over X25519, which a CNSA profile excludes",
                 ));
             }
         }
@@ -1231,6 +1287,13 @@ impl ServerConfig {
                 return Err(Error::new(
                     ErrorKind::InvalidConfig,
                     "the CNSA profiles require certificate authentication, not an external PSK alone",
+                ));
+            }
+            // REQ-CFG-012: ECH's HPKE runs over X25519, outside the profile.
+            if self.ech.is_some() {
+                return Err(Error::new(
+                    ErrorKind::InvalidConfig,
+                    "ECH uses HPKE over X25519, which a CNSA profile excludes",
                 ));
             }
         }

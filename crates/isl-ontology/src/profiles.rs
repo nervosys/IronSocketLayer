@@ -60,18 +60,18 @@ pub struct Profile {
     pub notes: &'static str,
 }
 
-/// `profile:default` suites.
+/// `profile:default` suites: AES-256 first, AES-128 kept.
 pub const DEFAULT_SUITES: &[&str] = &[
-    "suite:tls-aes-128-gcm-sha256",
     "suite:tls-aes-256-gcm-sha384",
     "suite:tls-chacha20-poly1305-sha256",
+    "suite:tls-aes-128-gcm-sha256",
 ];
-/// `profile:default` groups.
+/// `profile:default` groups: the hybrid first, classical fallback kept.
 pub const DEFAULT_GROUPS: &[&str] = &[
     "group:x25519mlkem768",
     "group:x25519",
-    "group:secp256r1",
     "group:secp384r1",
+    "group:secp256r1",
 ];
 /// Every implemented signature scheme, classical first.
 pub const DEFAULT_SIGSCHEMES: &[&str] = &[
@@ -95,12 +95,9 @@ pub const POST_QUANTUM_SUITES: &[&str] = &[
     "suite:tls-chacha20-poly1305-sha256",
     "suite:tls-aes-128-gcm-sha256",
 ];
-/// `profile:post-quantum` groups. Classical-only groups are refused.
-pub const POST_QUANTUM_GROUPS: &[&str] = &[
-    "group:x25519mlkem768",
-    "group:secp256r1mlkem768",
-    "group:mlkem768",
-];
+/// `profile:post-quantum` groups: hybrids only. Classical-only and
+/// lattice-only groups are refused.
+pub const POST_QUANTUM_GROUPS: &[&str] = &["group:x25519mlkem768", "group:secp256r1mlkem768"];
 /// `profile:post-quantum-hybrid` groups, with the category-5 hybrid first.
 pub const POST_QUANTUM_HYBRID_GROUPS: &[&str] = &[
     "group:secp384r1mlkem1024",
@@ -161,13 +158,15 @@ pub const CNSA1_SIGSCHEMES: &[&str] = &[
     "sigscheme:rsa-pkcs1-sha384",
 ];
 
-/// `profile:cnsa-2` suites.
+/// `profile:cnsa-2` suites: AES-256-GCM with SHA-384.
 pub const CNSA2_SUITES: &[&str] = &["suite:tls-aes-256-gcm-sha384"];
-/// `profile:cnsa-2` groups: pure ML-KEM-1024.
-pub const CNSA2_GROUPS: &[&str] = &["group:mlkem1024"];
-/// `profile:cnsa-2` signature schemes: ML-DSA-87, in the handshake and in
-/// every certificate on the path.
-pub const CNSA2_SIGSCHEMES: &[&str] = &["sigscheme:mldsa87"];
+/// `profile:cnsa-2` groups: the RFC 10024 hybrid of P-384 and ML-KEM-1024,
+/// never ML-KEM-1024 alone.
+pub const CNSA2_GROUPS: &[&str] = &["group:secp384r1mlkem1024"];
+/// `profile:cnsa-2` signature schemes: ECDSA P-384 with SHA-384, in the
+/// handshake and in every certificate on the path, until a composite
+/// ML-DSA-87 + ECDSA-P384 scheme has a TLS code point. Never ML-DSA-87 alone.
+pub const CNSA2_SIGSCHEMES: &[&str] = &["sigscheme:ecdsa-secp384r1-sha384"];
 
 /// `profile:dal-a` suites.
 pub const DAL_A_SUITES: &[&str] = &["suite:tls-aes-256-gcm-sha384"];
@@ -199,7 +198,7 @@ pub static PROFILES: &[Profile] = &[
     Profile {
         id: "profile:default",
         name: "Default",
-        summary: "Modern Internet interoperability with hybrid post-quantum key exchange preferred.",
+        summary: "General-purpose Internet interoperability with hybrid post-quantum key exchange preferred; not for National Security Systems.",
         status: NEEDS_UNAPPROVED,
         status_reason: NEEDS_UNAPPROVED_REASON,
         suites: DEFAULT_SUITES,
@@ -209,13 +208,13 @@ pub static PROFILES: &[Profile] = &[
         fips_gate: false,
         post_quantum_required: false,
         min_rsa_bits: 2048,
-        rationale: "X25519MLKEM768 first protects against harvest-now-decrypt-later where the peer supports it; classical groups remain so every TLS 1.3 server still connects.",
-        notes: "A peer that picks a classical group is accepted; the SessionReport records that the session is not post-quantum.",
+        rationale: "X25519MLKEM768 first protects against harvest-now-decrypt-later where the peer supports it; classical groups remain so every TLS 1.3 server still connects. AES-256 is offered first and AES-128 kept, which costs no interoperability.",
+        notes: "A peer that picks a classical group is accepted; the SessionReport records that the session is not post-quantum. Classical fallback is why this is not the national-security profile: a National Security System uses profile:cnsa-2, which is exclusive.",
     },
     Profile {
         id: "profile:post-quantum",
         name: "Post-quantum",
-        summary: "Refuses any session whose key exchange is not post-quantum.",
+        summary: "Refuses any session whose key exchange is not a post-quantum hybrid.",
         status: NEEDS_UNAPPROVED,
         status_reason: NEEDS_UNAPPROVED_REASON,
         suites: POST_QUANTUM_SUITES,
@@ -225,7 +224,7 @@ pub static PROFILES: &[Profile] = &[
         fips_gate: false,
         post_quantum_required: true,
         min_rsa_bits: 2048,
-        rationale: "Traffic recorded today can be decrypted once a quantum computer exists; only an ML-KEM component prevents that. AES-256 keeps 128-bit strength against Grover.",
+        rationale: "Traffic recorded today can be decrypted once a quantum computer exists; only an ML-KEM component prevents that, and each group pairs it with ECDHE so the session stays secure if either holds. AES-256 keeps 128-bit strength against Grover.",
         notes: "Authentication is still classical unless the peer uses ML-DSA certificates; an attacker needs a quantum computer during the handshake to exploit that, not afterwards.",
     },
     Profile {
@@ -278,8 +277,8 @@ pub static PROFILES: &[Profile] = &[
     },
     Profile {
         id: "profile:cnsa-2",
-        name: "CNSA 2.0",
-        summary: "The NSA CNSA 2.0 suite: ML-KEM-1024 and ML-DSA-87 with AES-256.",
+        name: "National security (CNSA hybrid)",
+        summary: "The exclusive national-security profile: SecP384r1MLKEM1024, AES-256-GCM-SHA384 and ECDSA P-384, built from CNSA 2.0 and CNSA 1.0 algorithms, never a lattice algorithm alone.",
         status: ProfileStatus::Available,
         status_reason: "",
         suites: CNSA2_SUITES,
@@ -289,8 +288,8 @@ pub static PROFILES: &[Profile] = &[
         fips_gate: true,
         post_quantum_required: true,
         min_rsa_bits: 3072,
-        rationale: "CNSA 2.0 fixes one post-quantum parameter set at category 5 for National Security Systems: every group and every signature on the path is post-quantum, and every algorithm is FIPS-approved. The peer needs an ML-DSA-87 certificate chain. Do not substitute ML-KEM-768 or ML-DSA-65: they do not meet CNSA 2.0.",
-        notes: NOT_VALIDATED,
+        rationale: "Key exchange is ML-KEM-1024 (CNSA 2.0, NSA CSA PP-26-4956 Table I) combined with P-384 ECDH (CNSA 1.0, Table II) as RFC 10024's SecP384r1MLKEM1024, the form the CSA's action 2 names for a hybrid. Authentication is ECDSA P-384 with SHA-384 on every signature until a composite ML-DSA-87 + ECDSA-P384 scheme has a TLS code point; ML-DSA-87 alone is not accepted. The profile is exclusive: a configuration may narrow it but not add to it, and every algorithm passes the FIPS gate. The peer needs a P-384 certificate chain.",
+        notes: "This is a stricter local policy built from CNSA 2.0 and CNSA 1.0 algorithms, not CNSA 2.0 conformance by itself. IronCrypto implements the FIPS 140-3 operational discipline but is NOT CMVP-validated; this profile does not make a deployment FIPS-validated.",
     },
     Profile {
         id: "profile:dal-a",

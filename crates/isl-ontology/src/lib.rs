@@ -25,6 +25,7 @@
 
 extern crate alloc;
 
+pub mod cnsa;
 pub mod errors;
 pub mod profiles;
 pub mod registry;

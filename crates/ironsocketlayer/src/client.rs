@@ -1046,7 +1046,13 @@ impl ClientHs {
                     .common
                     .certificate_policies
                     .options(&mut names)?;
-                let chain = x509::verify_chain(leaf, &inter, roots, &opts)?;
+                let chain = crate::policy::verify_chain(
+                    self.config.common.profile,
+                    leaf,
+                    &inter,
+                    roots,
+                    &opts,
+                )?;
                 self.name_check(leaf)?;
                 self.check_revocation(core, cert.ocsp.as_deref(), leaf, &chain, now)?;
                 conn::note_crl(core, chain.crl_checked);

@@ -959,7 +959,7 @@ fn quic_refuses_early_data_on_a_tcp_ticket() {
             identity: t.ticket.clone(),
             obfuscated_ticket_age: t.obfuscated_age(now()),
         }],
-        binders: vec![vec![0; 32]],
+        binders: vec![vec![0; hash_of(t.suite).len()]],
     });
     bind(&mut ch, 0, t.psk.as_bytes(), hash_of(t.suite), false);
     // Empty transport parameters, equal to the TCP ticket's, so that only

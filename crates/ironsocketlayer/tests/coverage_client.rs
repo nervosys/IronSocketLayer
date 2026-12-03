@@ -261,8 +261,8 @@ fn a_ticket_resumed_under_another_hash_is_refused() {
     get_ticket(&cc, &sc);
     let (mut c, _, mut sh) = hello_exchange(&cc, &sc);
     assert_eq!(sh.selected_psk, Some(0), "the server resumed");
-    assert_eq!(sh.suite, Some(CipherSuite::TlsAes128GcmSha256));
-    sh.suite = Some(CipherSuite::TlsAes256GcmSha384);
+    assert_eq!(sh.suite, Some(CipherSuite::TlsAes256GcmSha384));
+    sh.suite = Some(CipherSuite::TlsAes128GcmSha256);
     refused(
         c.read_tls(&record_of(
             HandshakeType::ServerHello,
@@ -291,7 +291,8 @@ fn an_external_psk_accepted_under_another_hash_is_refused() {
     let sc = Arc::new(sc);
     let (mut c, _, mut sh) = hello_exchange(&cc, &sc);
     assert_eq!(sh.selected_psk, Some(0), "the server accepted the PSK");
-    assert_eq!(sh.suite, Some(CipherSuite::TlsAes128GcmSha256));
+    // The server's first suite with the PSK's hash, SHA-256.
+    assert_eq!(sh.suite, Some(CipherSuite::TlsChaCha20Poly1305Sha256));
     sh.suite = Some(CipherSuite::TlsAes256GcmSha384);
     refused(
         c.read_tls(&record_of(
@@ -508,14 +509,16 @@ fn early_data_resumed_under_another_suite_is_returned() {
     let (cc, sc) = early_configs(&pki);
     let sc = Arc::new(sc);
     let mut first = cc.clone();
-    first.common.suites = vec![CipherSuite::TlsChaCha20Poly1305Sha256];
+    first.common.suites = vec![CipherSuite::TlsAes128GcmSha256];
     let first = Arc::new(first);
     get_ticket(&first, &sc);
     let mut second = cc;
     second.tickets = first.tickets.clone();
+    // The server prefers ChaCha20-Poly1305 to AES-128-GCM: same hash,
+    // another suite.
     second.common.suites = vec![
-        CipherSuite::TlsAes128GcmSha256,
         CipherSuite::TlsChaCha20Poly1305Sha256,
+        CipherSuite::TlsAes128GcmSha256,
     ];
     let mut c = Connection::client_with_early_data(Arc::new(second), NAME, REQUEST).unwrap();
     assert_eq!(c.report().early_data, "early-data:offered");
@@ -523,7 +526,7 @@ fn early_data_resumed_under_another_suite_is_returned() {
     drive(&mut c, &mut s);
     assert_eq!(c.state(), HandshakeState::Connected, "{:?}", c.error());
     assert!(c.report().resumed);
-    assert_eq!(c.suite(), Some(CipherSuite::TlsAes128GcmSha256));
+    assert_eq!(c.suite(), Some(CipherSuite::TlsChaCha20Poly1305Sha256));
     assert_eq!(c.report().early_data, "early-data:rejected");
     assert_eq!(c.take_rejected_early_data().as_deref(), Some(REQUEST));
     exchange(&mut c, &mut s);
@@ -937,10 +940,10 @@ fn quic_early_data_accepted_without_its_ticket_or_suite_is_refused() {
         sc.early_data = Some(EarlyDataPolicy::new(16_384));
         let mut first = cc.clone();
         if other_suite {
-            first.common.suites = vec![CipherSuite::TlsChaCha20Poly1305Sha256];
+            first.common.suites = vec![CipherSuite::TlsAes128GcmSha256];
             cc.common.suites = vec![
-                CipherSuite::TlsAes128GcmSha256,
                 CipherSuite::TlsChaCha20Poly1305Sha256,
+                CipherSuite::TlsAes128GcmSha256,
             ];
         }
         cc.tickets = first.tickets.clone();

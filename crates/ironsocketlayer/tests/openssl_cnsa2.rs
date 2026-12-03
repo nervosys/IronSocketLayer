@@ -1,6 +1,7 @@
-//! CNSA 2.0 end to end against OpenSSL 3.5, in both directions:
-//! `profile:cnsa-2` (ML-KEM-1024, ML-DSA-87, AES-256-GCM, FIPS gate on)
-//! against an OpenSSL restricted to the same three parameters.
+//! The national-security profile end to end against OpenSSL 3.5, in both
+//! directions: `profile:cnsa-2` (SecP384r1MLKEM1024, AES-256-GCM-SHA384,
+//! ECDSA P-384 with SHA-384, FIPS gate on) against an OpenSSL restricted to
+//! the same three parameters.
 //!
 //! Approved mode is process-global, so this is its own test binary, run in
 //! one test with the module brought up first.
@@ -77,15 +78,15 @@ fn der_to_pem(der: &[u8]) -> String {
     String::from_utf8(buf[..n].to_vec()).unwrap()
 }
 
-/// The three CNSA 2.0 parameters, as OpenSSL names them.
+/// The profile's three parameters, as OpenSSL names them.
 const OSSL_CNSA2: &[&str] = &[
     "-tls1_3",
     "-groups",
-    "MLKEM1024",
+    "SecP384r1MLKEM1024",
     "-ciphersuites",
     "TLS_AES_256_GCM_SHA384",
     "-sigalgs",
-    "mldsa87",
+    "ecdsa_secp384r1_sha384",
 ];
 
 #[test]
@@ -93,8 +94,8 @@ const OSSL_CNSA2: &[&str] = &[
 fn cnsa2_interoperates_with_openssl_both_ways() {
     ironsocketlayer::policy::enable_fips().unwrap();
 
-    // 1. Our CNSA 2.0 client against an OpenSSL server with an ML-DSA-87
-    //    certificate OpenSSL generated.
+    // 1. Our client against an OpenSSL server with a P-384 certificate
+    //    OpenSSL generated.
     let dir = workdir("client");
     let out = openssl(
         &[
@@ -104,7 +105,10 @@ fn cnsa2_interoperates_with_openssl_both_ways() {
             "-days",
             "2",
             "-newkey",
-            "ML-DSA-87",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-384",
+            "-sha384",
             "-keyout",
             "key.pem",
             "-out",
@@ -147,7 +151,7 @@ fn cnsa2_interoperates_with_openssl_both_ways() {
         .spawn()
         .unwrap();
     let mut tls = TlsStream::connect(connect_retry(port), Arc::new(cfg), "server.test")
-        .unwrap_or_else(|e| panic!("CNSA 2.0 client against OpenSSL: {e}"));
+        .unwrap_or_else(|e| panic!("national-security client against OpenSSL: {e}"));
     tls.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
     let mut body = Vec::new();
     let _ = tls.read_to_end(&mut body);
@@ -156,15 +160,18 @@ fn cnsa2_interoperates_with_openssl_both_ways() {
     let _ = server.kill();
     let _ = server.wait();
     assert_eq!(r.profile, "profile:cnsa-2");
-    assert_eq!(r.group, Some(NamedGroup::MlKem1024));
+    assert_eq!(r.group, Some(NamedGroup::SecP384r1MlKem1024));
     assert_eq!(r.suite, Some(CipherSuite::TlsAes256GcmSha384));
-    assert_eq!(r.peer_signature_scheme, Some(SignatureScheme::MlDsa87));
+    assert_eq!(
+        r.peer_signature_scheme,
+        Some(SignatureScheme::EcdsaSecp384r1Sha384)
+    );
     assert!(r.has(Property::PostQuantumKeyExchange));
     assert!(r.has(Property::FipsApprovedAlgorithms), "{}", r.to_json());
 
-    // 2. OpenSSL's client, restricted to CNSA 2.0, against our CNSA 2.0
-    //    server with an all-ML-DSA-87 chain we issued.
-    let pki = Pki::with_kinds(KeyKind::MlDsa87, KeyKind::MlDsa87, "server.test");
+    // 2. OpenSSL's client, restricted to the same parameters, against our
+    //    server with an all-P-384 chain we issued.
+    let pki = Pki::with_kinds(KeyKind::EcdsaP384, KeyKind::EcdsaP384, "server.test");
     let dir = workdir("server");
     std::fs::write(dir.join("ca.pem"), der_to_pem(&pki.ca_cert)).unwrap();
     let sc = Arc::new(pki.server_config(Profile::Cnsa2));
@@ -221,8 +228,8 @@ fn cnsa2_interoperates_with_openssl_both_ways() {
         text.contains("Verification: OK"),
         "OpenSSL did not verify our chain\n{text}"
     );
-    assert!(text.contains("MLKEM1024"), "{text}");
-    assert_eq!(r.group, Some(NamedGroup::MlKem1024));
+    assert!(text.contains("SecP384r1MLKEM1024"), "{text}");
+    assert_eq!(r.group, Some(NamedGroup::SecP384r1MlKem1024));
     assert_eq!(r.suite, Some(CipherSuite::TlsAes256GcmSha384));
     assert!(r.has(Property::FipsApprovedAlgorithms), "{}", r.to_json());
 }

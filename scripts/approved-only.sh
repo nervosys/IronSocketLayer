@@ -7,7 +7,8 @@
 # Nothing else in this repository's checks builds it, so it is checked here:
 # clippy on every target, the tests written for it and the tests whose
 # subject it changes (the ontology, its agreement with the code, the FIPS and
-# CNSA profiles, the module error state, the traceability matrix), and the
+# CNSA profiles and the exclusivity of the national-security one, the module
+# error state, the traceability matrix), and the
 # no_std build. The rest of the suite is written against the default build,
 # where every profile exists; it is not run here.
 #
@@ -37,7 +38,7 @@ echo "-- tests"
 cargo test --locked -p isl-ontology
 cargo test --locked -p ironsocketlayer \
     --test approved_only --test ontology_agreement --test traceability \
-    --test fips --test cnsa --test error_state
+    --test fips --test cnsa --test cnsa_exclusive --test error_state
 
 if [ "${ISL_OPENSSL:-0}" = 1 ]; then
     echo "-- OpenSSL CNSA interoperability"

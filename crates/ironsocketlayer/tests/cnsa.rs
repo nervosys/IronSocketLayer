@@ -1,8 +1,9 @@
 //! What the CNSA profiles refuse beyond their algorithm lists: RFC 9151 for
-//! `profile:cnsa-1`, draft-becker-cnsa2-tls-profile-05 for `profile:cnsa-2`.
-//! And what they refuse of a chain by their algorithm lists, as the
-//! certificate profiles require: RFC 8603 and
-//! draft-jenkins-cnsa2-pkix-profile-05.
+//! `profile:cnsa-1`, and the same TLS rules (draft-becker-cnsa2-tls-profile-05)
+//! for the hybrid national-security profile `profile:cnsa-2`. And what they
+//! refuse of a chain by their algorithm lists: RFC 8603 for CNSA 1.0, and
+//! P-384 alone for the hybrid profile, whose only signature is ECDSA P-384
+//! until a composite exists (REQ-CFG-012; `tests/cnsa_exclusive.rs`).
 //!
 //! Approved mode is process-global, so this is its own test binary, with the
 //! module brought up first in its one test.
@@ -53,12 +54,12 @@ fn stray_certificate(key: &SigningKey) -> Vec<u8> {
 fn the_cnsa_profiles_refuse_what_their_tls_profiles_forbid() {
     ironsocketlayer::policy::enable_fips().unwrap();
     let pki = Pki::with_kinds(KeyKind::EcdsaP384, KeyKind::EcdsaP384, "server.test");
-    let pq = Pki::with_kinds(KeyKind::MlDsa87, KeyKind::MlDsa87, "server.test");
+    let nss = Pki::with_kinds(KeyKind::EcdsaP384, KeyKind::EcdsaP384, "server.test");
 
     // REQ-CFG-007: neither profile validates with early data or with an
     // external PSK standing in for certificates (RFC 9151 sections 7.3 and
     // 4.2; the CNSA 2.0 draft, sections 12 and 9). Without either, both do.
-    for (profile, p) in [(Profile::Cnsa1, &pki), (Profile::Cnsa2, &pq)] {
+    for (profile, p) in [(Profile::Cnsa1, &pki), (Profile::Cnsa2, &nss)] {
         p.client_config(profile).validate().unwrap();
         p.server_config(profile).validate().unwrap();
 
@@ -148,6 +149,15 @@ fn the_cnsa_profiles_refuse_what_their_tls_profiles_forbid() {
     )
     .map_err(|f| f.client)
     .unwrap();
+    // The hybrid national-security profile has no RSA at all: even a
+    // 3072-bit key riding along is refused (REQ-CFG-012).
+    let f = connect(
+        Arc::new(pki.client_config(Profile::Cnsa2)),
+        server_with(&large, Profile::Cnsa2),
+        "server.test",
+    )
+    .expect_err("an RSA key on the server's chain under profile:cnsa-2");
+    assert_eq!(f.client.unwrap().kind(), ErrorKind::PolicyViolation);
 
     // The same rule for a client's chain, at the server.
     let client_with = |extra: &[u8]| {
@@ -198,9 +208,10 @@ fn the_cnsa_profiles_refuse_what_their_tls_profiles_forbid() {
     }
 
     // REQ-CFG-009: every certificate a peer presents under a CNSA profile
-    // carries a key of the suite, whether the path uses it or not (RFC 8603
-    // section 4.1; draft-jenkins-cnsa2-pkix-profile-05 section 4). The
-    // same certificate riding along under another profile is no objection.
+    // carries a key of the profile, whether the path uses it or not (RFC
+    // 8603 section 4.1 for CNSA 1.0; P-384 alone for the hybrid profile,
+    // REQ-CFG-012, so an ML-DSA-87 key alone is refused). The same
+    // certificate riding along under another profile is no objection.
     let stray = |kind| {
         stray_certificate(
             &SigningKey::generate(kind, &mut ic_drbg::Rng::from_os().unwrap()).unwrap(),
@@ -214,9 +225,11 @@ fn the_cnsa_profiles_refuse_what_their_tls_profiles_forbid() {
         (Profile::Cnsa1, &pki, KeyKind::Ed25519, false),
         (Profile::Cnsa1, &pki, KeyKind::MlDsa87, false),
         (Profile::Fips140_3, &pki, KeyKind::EcdsaP256, true),
-        (Profile::Cnsa2, &pq, KeyKind::MlDsa87, true),
-        (Profile::Cnsa2, &pq, KeyKind::MlDsa65, false),
-        (Profile::Cnsa2, &pq, KeyKind::EcdsaP384, false),
+        (Profile::Cnsa2, &nss, KeyKind::EcdsaP384, true),
+        (Profile::Cnsa2, &nss, KeyKind::MlDsa87, false),
+        (Profile::Cnsa2, &nss, KeyKind::MlDsa65, false),
+        (Profile::Cnsa2, &nss, KeyKind::EcdsaP256, false),
+        (Profile::Cnsa2, &nss, KeyKind::EcdsaP521, false),
     ] {
         let what = format!("{profile:?}: a {kind:?} key riding along");
         let extra = stray(kind);
@@ -241,12 +254,7 @@ fn the_cnsa_profiles_refuse_what_their_tls_profiles_forbid() {
             }
         }
         // On the client's chain, at the server.
-        let leaf_kind = if profile == Profile::Cnsa2 {
-            KeyKind::MlDsa87
-        } else {
-            KeyKind::EcdsaP384
-        };
-        let mut id = p.client_identity(leaf_kind, "agent");
+        let mut id = p.client_identity(KeyKind::EcdsaP384, "agent");
         id.chain.push(extra);
         let server = Arc::new(
             p.server_config(profile)
@@ -266,12 +274,38 @@ fn the_cnsa_profiles_refuse_what_their_tls_profiles_forbid() {
         }
     }
 
-    // The certificate profiles the two TLS profiles defer to (RFC 8603
-    // section 4; draft-jenkins-cnsa2-pkix-profile-05 section 4) have every
-    // certificate signed with the suite's own algorithm: ECDSA P-384 or RSA
-    // with SHA-384 for CNSA 1.0, ML-DSA-87 for 2.0. A leaf key the profile
-    // allows does not carry a chain whose CA signed with anything else. The
-    // server is under another profile, so that it will present the chain.
+    // Under a pin there is no path to validate, so only the profile's key
+    // rule sees a certificate riding along: a client pinned under the hybrid
+    // profile still refuses an ML-DSA-87 key on the server's chain.
+    // REQ-CFG-012.
+    for (kind, accepted) in [(KeyKind::EcdsaP384, true), (KeyKind::MlDsa87, false)] {
+        let what = format!("pinned Cnsa2: a {kind:?} key riding along");
+        let mut chain = nss.server_chain.clone();
+        chain.push(stray(kind));
+        let id = Identity {
+            chain,
+            ..nss.server_identity()
+        };
+        let server = Arc::new(ServerConfig::new(Profile::Cnsa2, id).unwrap());
+        let client = Arc::new(ClientConfig::pinned(Profile::Cnsa2, &nss.server_spki()).unwrap());
+        match connect(client, server, "server.test") {
+            Ok(_) => assert!(accepted, "{what} was accepted"),
+            Err(f) => {
+                assert!(!accepted, "{what}: {:?}", f.client);
+                assert_eq!(
+                    f.client.unwrap().kind(),
+                    ErrorKind::PolicyViolation,
+                    "{what}"
+                );
+            }
+        }
+    }
+
+    // Every certificate is signed with the profile's own algorithm: ECDSA
+    // P-384 or RSA with SHA-384 for CNSA 1.0 (RFC 8603 section 4), ECDSA
+    // P-384 for the hybrid profile. A leaf key the profile allows does not
+    // carry a chain whose CA signed with anything else. The server is under
+    // another profile, so that it will present the chain.
     let presents = |ca: KeyKind, leaf: KeyKind, group| {
         let p = Pki::with_kinds(ca, leaf, "server.test");
         let mut sc = p.server_config(Profile::Fips140_3);
@@ -280,13 +314,7 @@ fn the_cnsa_profiles_refuse_what_their_tls_profiles_forbid() {
         (p, Arc::new(sc))
     };
     use ironsocketlayer::enums::NamedGroup;
-    let profile_allows = |profile, leaf| {
-        leaf == if profile == Profile::Cnsa1 {
-            KeyKind::EcdsaP384
-        } else {
-            KeyKind::MlDsa87
-        }
-    };
+    let profile_allows = |_: Profile, leaf| leaf == KeyKind::EcdsaP384;
     for (profile, group, ca, leaf, accepted) in [
         (
             Profile::Cnsa1,
@@ -325,30 +353,30 @@ fn the_cnsa_profiles_refuse_what_their_tls_profiles_forbid() {
         ),
         (
             Profile::Cnsa2,
-            NamedGroup::MlKem1024,
-            KeyKind::MlDsa87,
-            KeyKind::MlDsa87,
+            NamedGroup::SecP384r1MlKem1024,
+            KeyKind::EcdsaP384,
+            KeyKind::EcdsaP384,
             true,
         ),
         (
             Profile::Cnsa2,
-            NamedGroup::MlKem1024,
-            KeyKind::MlDsa65,
+            NamedGroup::SecP384r1MlKem1024,
             KeyKind::MlDsa87,
+            KeyKind::EcdsaP384,
             false,
         ),
         (
             Profile::Cnsa2,
-            NamedGroup::MlKem1024,
+            NamedGroup::SecP384r1MlKem1024,
+            KeyKind::EcdsaP256,
+            KeyKind::EcdsaP384,
+            false,
+        ),
+        (
+            Profile::Cnsa2,
+            NamedGroup::SecP384r1MlKem1024,
             KeyKind::EcdsaP384,
             KeyKind::MlDsa87,
-            false,
-        ),
-        (
-            Profile::Cnsa2,
-            NamedGroup::MlKem1024,
-            KeyKind::MlDsa87,
-            KeyKind::MlDsa65,
             false,
         ),
     ] {

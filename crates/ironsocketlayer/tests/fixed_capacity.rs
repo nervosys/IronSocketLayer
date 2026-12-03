@@ -173,11 +173,7 @@ fn fixed_retry_revocation_and_named_profiles_do_not_allocate() {
         Profile::Cnsa2,
         Profile::DalA,
     ] {
-        let kind = if profile == Profile::Cnsa2 {
-            KeyKind::MlDsa87
-        } else {
-            KeyKind::EcdsaP384
-        };
+        let kind = KeyKind::EcdsaP384;
         let pki = Pki::with_kinds(kind, kind, "server.test");
         let mut cc = pki.client_config(profile);
         cc.tickets = None;
@@ -214,7 +210,10 @@ fn fixed_retry_revocation_and_named_profiles_do_not_allocate() {
                 assert!(c.report().has(Property::FipsApprovedAlgorithms));
             }
             if profile == Profile::Cnsa2 {
-                assert!(c.report().has(Property::PostQuantumAuthentication));
+                assert_eq!(
+                    c.report().group,
+                    Some(ironsocketlayer::enums::NamedGroup::SecP384r1MlKem1024)
+                );
             }
         });
     }

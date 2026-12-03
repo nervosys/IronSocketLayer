@@ -93,18 +93,46 @@ pub fn fips_gate(c: &Common) -> Result<()> {
 /// beyond what path validation enforces. `REQ-CFG-008`.
 ///
 /// `REQ-CFG-009`: under a CNSA profile every certificate presented carries
-/// a key of the suite, whether the path uses it or not, as the certificate
-/// profiles have it (RFC 8603 section 4.1 for `profile:cnsa-1`;
-/// draft-jenkins-cnsa2-pkix-profile-05 section 4 for `profile:cnsa-2`).
+/// a key of the profile, whether the path uses it or not: P-384 or RSA for
+/// `profile:cnsa-1`, as RFC 8603 section 4.1 has it, and P-384 alone for the
+/// hybrid `profile:cnsa-2` (`REQ-CFG-012`), by IronPKI's CNSA policy
+/// (`x509::check_cnsa_keys`). An ML-DSA-87 key alone is refused there: the
+/// profile never rests authentication on a lattice signature alone.
+/// IronPKI's `check_cnsa2_keys`, which requires ML-DSA-87, is the
+/// lattice-alone rule and is not used.
+///
+/// The hook for the composite: once IronCrypto has the MLDSA87-ECDSA-P384
+/// composite key, IronPKI's CNSA policy accepts it, and this follows.
 pub(crate) fn check_chain_keys<'a>(
     profile: crate::config::Profile,
     certs: impl Iterator<Item = &'a [u8]>,
 ) -> Result<()> {
     match profile {
         crate::config::Profile::Cnsa1 => Ok(crate::x509::check_cnsa1_keys(certs)?),
-        crate::config::Profile::Cnsa2 => Ok(crate::x509::check_cnsa2_keys(certs)?),
+        crate::config::Profile::Cnsa2 => Ok(crate::x509::check_cnsa_keys(certs)?),
         _ => Ok(()),
     }
+}
+
+/// Path validation under a profile. `REQ-CFG-012`: under `profile:cnsa-2`
+/// this is IronPKI's `x509::verify_cnsa_chain`, which, beyond
+/// [`check_chain_keys`], holds every link, CRL and OCSP response to ECDSA
+/// P-384 with SHA-384 and requires the anchor the path ends at to hold a
+/// P-384 key. Every other profile uses `x509::verify_chain` with the
+/// options it is given.
+pub(crate) fn verify_chain(
+    profile: crate::config::Profile,
+    leaf: &[u8],
+    intermediates: &[&[u8]],
+    roots: &crate::x509::RootStore,
+    opts: &crate::x509::VerifyOptions<'_>,
+) -> Result<crate::x509::ChainReport> {
+    Ok(match profile {
+        crate::config::Profile::Cnsa2 => {
+            crate::x509::verify_cnsa_chain(leaf, intermediates, roots, opts)?
+        }
+        _ => crate::x509::verify_chain(leaf, intermediates, roots, opts)?,
+    })
 }
 
 /// A profile's signature schemes as the algorithms IronPKI may accept on a

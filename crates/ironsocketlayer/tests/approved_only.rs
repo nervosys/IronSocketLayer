@@ -203,7 +203,7 @@ fn the_approved_profiles_complete_handshakes() {
     for (profile, kind) in [
         (Profile::Fips140_3, KeyKind::EcdsaP256),
         (Profile::Cnsa1, KeyKind::EcdsaP384),
-        (Profile::Cnsa2, KeyKind::MlDsa87),
+        (Profile::Cnsa2, KeyKind::EcdsaP384),
     ] {
         let pki = Pki::with_kinds(kind, kind, "server.test");
         let (mut c, mut s) = connect(

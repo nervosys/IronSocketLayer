@@ -111,8 +111,9 @@ fn the_fips_gate_refuses_then_admits_and_reports_indicators() {
         Some("flight-computer-2")
     );
 
-    // 6. CNSA 2.0: ML-KEM-1024, ML-DSA-87 on every signature, AES-256.
-    let pki = Pki::with_kinds(KeyKind::MlDsa87, KeyKind::MlDsa87, "nss.test");
+    // 6. The national-security profile: SecP384r1MLKEM1024, ECDSA P-384 on
+    //    every signature, AES-256 (REQ-CFG-012).
+    let pki = Pki::with_kinds(KeyKind::EcdsaP384, KeyKind::EcdsaP384, "nss.test");
     let (c, s) = connect(
         Arc::new(pki.client_config(Profile::Cnsa2)),
         Arc::new(pki.server_config(Profile::Cnsa2)),
@@ -120,7 +121,7 @@ fn the_fips_gate_refuses_then_admits_and_reports_indicators() {
     )
     .unwrap();
     for r in [c.report(), s.report()] {
-        assert_eq!(r.group, Some(NamedGroup::MlKem1024));
+        assert_eq!(r.group, Some(NamedGroup::SecP384r1MlKem1024));
         assert_eq!(
             r.suite,
             Some(ironsocketlayer::enums::CipherSuite::TlsAes256GcmSha384)
@@ -130,27 +131,33 @@ fn the_fips_gate_refuses_then_admits_and_reports_indicators() {
         assert_eq!(r.profile, "profile:cnsa-2");
     }
     let r = c.report();
-    assert_eq!(r.peer_signature_scheme, Some(SignatureScheme::MlDsa87));
+    assert_eq!(
+        r.peer_signature_scheme,
+        Some(SignatureScheme::EcdsaSecp384r1Sha384)
+    );
     assert!(
-        r.has(Property::PostQuantumAuthentication),
+        !r.has(Property::PostQuantumAuthentication),
         "{}",
         r.to_json()
     );
-    assert_eq!(r.peer_chain_min_bits, Some(256));
-    assert!(r
-        .fips_indicators
-        .entries
-        .iter()
-        .any(|(alg, _)| *alg == "ml-dsa-87"));
+    assert_eq!(r.peer_chain_min_bits, Some(192));
+    for alg in ["ml-kem-1024", "ecdh-p384", "ecdsa-p384-sha384"] {
+        assert!(
+            r.fips_indicators.entries.iter().any(|(a, _)| *a == alg),
+            "{alg}: {}",
+            r.to_json()
+        );
+    }
 
-    // A server with an ML-DSA-65 chain is refused, not accepted as a near miss.
-    let near = Pki::with_kinds(KeyKind::MlDsa65, KeyKind::MlDsa65, "nss.test");
+    // A server with an ML-DSA-87 chain alone is refused: the profile never
+    // authenticates with a lattice signature alone.
+    let near = Pki::with_kinds(KeyKind::MlDsa87, KeyKind::MlDsa87, "nss.test");
     let mut roots = near.roots();
     roots.add_der(&pki.ca_cert).unwrap();
     let mut cc = pki.client_config(Profile::Cnsa2);
     cc.verification = PeerVerification::Roots(roots);
     let mut sc = near.server_config(Profile::Fips140_3);
-    sc.common.groups = vec![NamedGroup::MlKem1024];
+    sc.common.groups = vec![NamedGroup::SecP384r1MlKem1024];
     sc.common.suites = vec![ironsocketlayer::enums::CipherSuite::TlsAes256GcmSha384];
     assert!(connect(Arc::new(cc), Arc::new(sc), "nss.test").is_err());
 }

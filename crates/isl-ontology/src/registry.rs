@@ -178,6 +178,11 @@ const KEM_ENCAPS_CHECK: Constraint = critical(
     "Run the FIPS 203 encapsulation-key check (modulus check) before encapsulating to a peer's key.",
     "An unchecked key lets a malicious client bias or learn the shared secret.",
 );
+const LATTICE_ALONE: Constraint = critical(
+    "no-lattice-alone",
+    "Do not offer a lattice-only group where a hybrid is available; no named profile offers one, and profile:cnsa-2 uses ML-KEM-1024 only inside SecP384r1MLKEM1024.",
+    "A hybrid stays secure if either component holds; ML-KEM alone rests on one assumption, which the 2026-11-30 module-lattice result put under study.",
+);
 const HYBRID_ORDER: Constraint = critical(
     "component-order",
     "Concatenate the shares and the secrets in the order the group defines; the two hybrid groups do not use the same order.",
@@ -450,12 +455,9 @@ pub static REGISTRY: &[Entry] = &[
         post_quantum: true,
         strength: PQ_L3,
         standards: &["draft-ietf-tls-mlkem", "FIPS 203"],
-        constraints: &[KEM_ENCAPS_CHECK, ONE_SHOT_EPHEMERAL, advisory(
-            "prefer-hybrid",
-            "Prefer a hybrid group unless a policy requires pure post-quantum.",
-            "A hybrid stays secure if either component holds; pure ML-KEM rests on one, younger assumption.",
-        )],
+        constraints: &[KEM_ENCAPS_CHECK, ONE_SHOT_EPHEMERAL, LATTICE_ALONE],
         edges: &[built("ic:ml-kem-768")],
+        notes: "No named profile offers it: profile:post-quantum dropped it after the 2026-11-30 module-lattice result. Available by explicit configuration only.",
         ..Entry::BASE
     },
     Entry {
@@ -463,14 +465,14 @@ pub static REGISTRY: &[Entry] = &[
         name: "MLKEM1024",
         kind: Kind::NamedGroup,
         code: 0x0202,
-        summary: "Pure ML-KEM-1024; the CNSA 2.0 key establishment.",
+        summary: "Pure ML-KEM-1024, the CNSA 2.0 parameter set with no classical component.",
         fips: FipsStatus::Approved,
         post_quantum: true,
         strength: Strength { classical: 256, quantum: 256 },
         standards: &["draft-ietf-tls-mlkem", "FIPS 203", "CNSA 2.0"],
-        constraints: &[KEM_ENCAPS_CHECK, ONE_SHOT_EPHEMERAL],
+        constraints: &[KEM_ENCAPS_CHECK, ONE_SHOT_EPHEMERAL, LATTICE_ALONE],
         edges: &[built("ic:ml-kem-1024")],
-        notes: "Client share: ML-KEM-1024 ek (1568). Server share: ciphertext (1568). Not offered by profile:default, profile:post-quantum or profile:post-quantum-hybrid (which offers the SecP384r1MLKEM1024 hybrid instead); profile:cnsa-2 offers it. Do not substitute ML-KEM-768 where CNSA 2.0 is required.",
+        notes: "Client share: ML-KEM-1024 ek (1568). Server share: ciphertext (1568). No named profile offers it: profile:cnsa-2 offers ML-KEM-1024 only inside the SecP384r1MLKEM1024 hybrid. Available by explicit configuration only.",
         ..Entry::BASE
     },
     Entry {
@@ -516,7 +518,7 @@ pub static REGISTRY: &[Entry] = &[
         standards: &["RFC 10024", "FIPS 203", "SP 800-56A", "SP 800-56Cr2"],
         constraints: &[HYBRID_ORDER, VALIDATE_SHARE, KEM_ENCAPS_CHECK, ONE_SHOT_EPHEMERAL],
         edges: &[built("ic:ecdh-p384"), built("ic:ml-kem-1024"), pairs("group:secp384r1")],
-        notes: "Client share: P-384 point (97) || ML-KEM ek (1568). Server share: P-384 point (97) || ciphertext (1568). Secret: ECDH secret || ML-KEM secret. Not offered by profile:default or profile:post-quantum: the shares are large. profile:post-quantum-hybrid offers it first.",
+        notes: "Client share: P-384 point (97) || ML-KEM ek (1568). Server share: P-384 point (97) || ciphertext (1568). Secret: ECDH secret || ML-KEM secret. ML-KEM-1024 is in CNSA 2.0 (NSA CSA PP-26-4956 Table I) and P-384 ECDH in CNSA 1.0 (Table II). The only group of profile:cnsa-2, the national-security profile; profile:post-quantum-hybrid offers it first. Not offered by profile:default or profile:post-quantum: the shares are large.",
         ..Entry::BASE
     },
     // --- signature schemes ----------------------------------------------------
@@ -589,7 +591,7 @@ pub static REGISTRY: &[Entry] = &[
         name: "ecdsa_secp384r1_sha384",
         kind: Kind::SignatureScheme,
         code: 0x0503,
-        summary: "ECDSA over P-384 with SHA-384; the CNSA 1.0 signature.",
+        summary: "ECDSA over P-384 with SHA-384; the CNSA 1.0 signature, and the only signature of profile:cnsa-2.",
         fips: FipsStatus::Approved,
         strength: ECC192,
         standards: &["RFC 8446", "FIPS 186-5", "CNSA 1.0"],
@@ -752,7 +754,7 @@ pub static REGISTRY: &[Entry] = &[
             "Chains of ML-DSA-87 certificates can exceed the QUIC anti-amplification budget and add round trips.",
         )],
         edges: &[built("ic:ml-dsa-87")],
-        notes: "Do not substitute ML-DSA-65 where CNSA 2.0 is required.",
+        notes: "Not in profile:cnsa-2, which never authenticates with a lattice signature alone: it uses ECDSA P-384 until a composite ML-DSA-87 + ECDSA-P384 signature has a TLS code point. Do not substitute ML-DSA-65 for ML-DSA-87.",
         ..Entry::BASE
     },
     // --- extensions -----------------------------------------------------------
