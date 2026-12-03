@@ -107,14 +107,25 @@ in-memory tests are backed by handshakes with independent implementations:
   both ways (`s_server -psk -nocert`, `s_client -psk`); and 0-RTT both ways
   (`s_server -early_data` answers a request IronSocketLayer sent only as early
   data, and `s_client -early_data` reports its early data accepted).
+  On 2026-12-03 the CNSA 1.0, fixed-engine and interop suites were run
+  against OpenSSL 3.6.0 as well: all passed except
+  `our_client_verifies_openssl_staples`. OpenSSL 3.6.0's `s_server
+  -status_file` sends a `status_request` extension with no OCSP response in
+  it: a zero-length response on a lone leaf, and a bare status type on any
+  chain certificate it has no response for. RFC 8446 section 4.4.2.1 and
+  RFC 6066 section 8 do not allow either (`OCSPResponse<1..2^24-1>`), so
+  this client refuses the handshake (REQ-MSG-013). The test is unchanged; it
+  passed against OpenSSL 3.5.
 * **The national-security profile with OpenSSL 3.5** (`tests/openssl_cnsa2.rs`),
   both ways: `profile:cnsa-2` with the FIPS gate on, against an OpenSSL
   restricted to SecP384r1MLKEM1024, TLS_AES_256_GCM_SHA384 and
   ecdsa_secp384r1_sha384; the client verifies an OpenSSL-generated P-384
   certificate, and OpenSSL verifies an all-P-384 chain IronSocketLayer
-  issued. Rewritten for the hybrid profile on 2026-12-03 and not yet run
-  against OpenSSL; through 0.8.0 the same test passed with ML-KEM-1024 and
-  ML-DSA-87.
+  issued. Rewritten for the hybrid profile on 2026-12-03 and passed then
+  against OpenSSL 3.6.0 (MSYS2 UCRT64 build, Windows), which offers
+  SecP384r1MLKEM1024; it fails, as it should, when OpenSSL is given
+  ML-KEM-1024 alone. Through 0.8.0 the same test passed with ML-KEM-1024
+  and ML-DSA-87 against OpenSSL 3.5.
 * **CNSA 1.0 with OpenSSL 3.5** (`tests/openssl_cnsa1.rs`): `profile:cnsa-1`
   with the FIPS gate on verifies an RSA-3072 chain OpenSSL signed with
   sha384WithRSAEncryption, as RFC 9151 section 5.2 requires, and the server

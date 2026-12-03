@@ -73,8 +73,10 @@ exclusive: SecP384r1MLKEM1024 only, ECDSA P-384 with SHA-384 on the handshake
 and on every certificate of the path, and TLS_AES_256_GCM_SHA384. Every
 component (ML-KEM-1024, P-384 ECDH and ECDSA, AES-256-GCM, SHA-384) is
 approved in IronCrypto's registry and self-tested at start-up. Until 0.8.0 it
-used ML-KEM-1024 and ML-DSA-87 alone; `tests/openssl_cnsa2.rs` was rewritten
-for the hybrid on 2026-12-03 and has not yet been run against OpenSSL 3.5.
+used ML-KEM-1024 and ML-DSA-87 alone. `tests/openssl_cnsa2.rs`, rewritten
+for the hybrid, passed on 2026-12-03 in both directions against OpenSSL 3.6.0
+restricted to the same three parameters, and fails when OpenSSL is given
+ML-KEM-1024 alone.
 As with every profile here, using an algorithm set is not a validation.
 
 **X25519MLKEM768.** Because its ML-KEM secret comes first in the
