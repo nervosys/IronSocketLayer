@@ -89,6 +89,79 @@ fn strict_hybrid_tls_connects_at_category_five_and_refuses_other_groups() {
     }
 }
 
+/// REQ-CFG-011: SecP384r1MLKEM1024 comes before every other hybrid in each
+/// profile that offers it, and the strict profile offers hybrids only.
+#[test]
+fn the_category_five_hybrid_is_first_wherever_it_is_offered() {
+    use NamedGroup::*;
+    for profile in Profile::ALL.iter().copied().filter(|p| p.available()) {
+        let groups = profile.groups();
+        if let Some(i) = groups.iter().position(|g| *g == SecP384r1MlKem1024) {
+            assert!(
+                groups[..i]
+                    .iter()
+                    .all(|g| !matches!(g, X25519MlKem768 | SecP256r1MlKem768)),
+                "{profile:?}: {groups:?}"
+            );
+        }
+    }
+    assert_eq!(
+        Profile::PostQuantumHybrid.groups(),
+        &[SecP384r1MlKem1024, X25519MlKem768, SecP256r1MlKem768]
+    );
+}
+
+/// REQ-CFG-011: X25519MLKEM768 remains as the interoperability fallback, and
+/// it is the only way down: a strict endpoint never lands on a classical
+/// group, even when the peer offers one first; a strict server asks a client
+/// that supports SecP384r1MLKEM1024 for it instead of taking an earlier share.
+#[test]
+fn strict_hybrid_falls_back_only_to_another_hybrid_and_prefers_category_five() {
+    let pki = Pki::new(KeyKind::EcdsaP256, NAME);
+    let strict_client = Arc::new(pki.client_config(Profile::PostQuantumHybrid));
+    let strict_server = Arc::new(pki.server_config(Profile::PostQuantumHybrid));
+
+    // A peer that only has the category-3 hybrid: interoperability fallback.
+    let mut legacy_server = pki.server_config(Profile::Default);
+    legacy_server.common.groups = vec![NamedGroup::X25519MlKem768];
+    let (client, server) = connect(strict_client.clone(), Arc::new(legacy_server), NAME).unwrap();
+    for report in [client.report(), server.report()] {
+        assert_eq!(report.group, Some(NamedGroup::X25519MlKem768));
+    }
+
+    // The default client puts X25519 in its list and first flight; a strict
+    // server still chooses the hybrid.
+    let default_client = Arc::new(pki.client_config(Profile::Default));
+    let (client, server) = connect(default_client, strict_server.clone(), NAME).unwrap();
+    for report in [client.report(), server.report()] {
+        assert_eq!(report.group, Some(NamedGroup::X25519MlKem768));
+    }
+
+    // A client with one X25519MLKEM768 share that also supports the
+    // category-5 hybrid: the strict server retries for the preferred group,
+    // where a server with the same order outside the profile does not.
+    let mut both = pki.client_config(Profile::Default);
+    both.common.groups = vec![NamedGroup::X25519MlKem768, NamedGroup::SecP384r1MlKem1024];
+    both.initial_key_shares = 1;
+    let both = Arc::new(both);
+    let (client, server) = connect(both.clone(), strict_server, NAME).unwrap();
+    for report in [client.report(), server.report()] {
+        assert_eq!(report.group, Some(NamedGroup::SecP384r1MlKem1024));
+    }
+    let mut loose = pki.server_config(Profile::Default);
+    loose.common.groups = vec![NamedGroup::SecP384r1MlKem1024, NamedGroup::X25519MlKem768];
+    let (client, _) = connect(both, Arc::new(loose), NAME).unwrap();
+    assert_eq!(client.report().group, Some(NamedGroup::X25519MlKem768));
+
+    // Category 5 only: a peer without it is refused, not downgraded.
+    let mut only_five = pki.client_config(Profile::PostQuantumHybrid);
+    only_five.common.groups = vec![NamedGroup::SecP384r1MlKem1024];
+    let only_five = Arc::new(only_five);
+    let mut legacy_server = pki.server_config(Profile::Default);
+    legacy_server.common.groups = vec![NamedGroup::X25519MlKem768, NamedGroup::X25519];
+    assert!(connect(only_five, Arc::new(legacy_server), NAME).is_err());
+}
+
 /// REQ-CFG-011: all engine constructors refuse nonhybrid entries in a strict
 /// allowlist, even when it also contains a valid hybrid.
 #[test]

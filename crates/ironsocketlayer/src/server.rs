@@ -876,6 +876,23 @@ impl ServerHs {
                 .find(|(cg, _)| cg == g)
                 .map(|(cg, s)| (*cg, s.clone()))
         });
+        // REQ-CFG-011: under the strict hybrid profile the server's order is
+        // binding. A client that supports a more preferred group than the one
+        // it sent a share for is asked to retry with it, so category 5 is not
+        // skipped for a category-3 share that happened to arrive first.
+        if !self.retried && self.config.common.profile == crate::config::Profile::PostQuantumHybrid
+        {
+            if let Some((chosen, _)) = &share {
+                let preferred = groups
+                    .iter()
+                    .copied()
+                    .take_while(|g| g != chosen)
+                    .find(|g| ch.groups.contains(g));
+                if let Some(g) = preferred {
+                    return self.send_retry(core, ch, msg, suite, g);
+                }
+            }
+        }
         let Some((group, client_share)) = share else {
             let target = groups.iter().copied().find(|g| ch.groups.contains(g));
             return match (target, self.retried) {
