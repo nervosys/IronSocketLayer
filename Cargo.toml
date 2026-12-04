@@ -71,7 +71,7 @@ ic-json = { path = "../IronCrypto/crates/ic-json", version = "0.4.0" }
 # TEMPORARY, branch cnsa-hybrid only: IronPKI's cnsa-hybrid worktree, for
 # `x509::check_cnsa_keys` and `x509::verify_cnsa_chain`. Return the path to
 # "../IronPKI" once IronPKI's cnsa-hybrid branch is merged there.
-ironpki = { path = "../pki-wt-cnsa", version = "0.5.0", default-features = false }
+ironpki = { path = "../IronPKI", version = "0.5.0", default-features = false }
 
 # IronPKI names IronCrypto by version alone, so that it builds anywhere. In
 # this workspace IronCrypto is the checkout beside it, and without this the
